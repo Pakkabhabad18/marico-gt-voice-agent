@@ -140,7 +140,7 @@
     if (!text || !callRunning() || S.busy) return;
     S.busy = true;
     $('input').value = '';
-    addMsg('retailer', text);
+    addMsg('retailer', text, null, S.listening ? `Shopkeeper · heard by mic${confidence ? ' (' + Math.round(confidence * 100) + '% sure)' : ''}` : null);
     try {
       showAgent(await reply(text, confidence));
     } catch (e) {
@@ -183,11 +183,21 @@
   function showAgent(turn) {
     const pack = packs[turn.lang] || packs.en;
     addMsg('agent', turn.text, turn.en, `Agent · ${pack.name}${turn.mode === 'llm' ? ' · AI understood' : ''}`);
-    $('langNow').textContent = `Speaking: ${pack.native || pack.name}`;
     renderOrder(turn);
     renderTools(turn.tools);
-    if (turn.lang !== S.lastLang) { S.lastLang = turn.lang; renderSamples(); }
+    if (turn.lang !== S.lastLang) { S.lastLang = turn.lang; renderSamples(); showVoice(pack); }
     if ($('speakToggle').checked && GT.Voice) GT.Voice.speak(turn.text, pack.locale).catch(() => {});
+  }
+
+  /* "Speaking: தமிழ் · browser voice" — tells the tester how this language will sound here
+   * (a browser may lack some languages; then Sarvam, a same-script voice, or text only). */
+  async function showVoice(pack) {
+    const label = `Speaking: ${pack.native || pack.name}`;
+    $('langNow').textContent = label;
+    if (!GT.Voice) return;
+    const how = await GT.Voice.voiceFor(pack.locale);
+    const words = { browser: 'browser voice', sarvam: 'Sarvam voice', 'browser-bn': 'Bengali voice (same script)', 'browser-hi': 'Hindi voice (same script)', none: 'no voice in this browser — text only' };
+    $('langNow').textContent = `${label} · ${words[how]}`;
   }
 
   function renderOrder(turn) {
@@ -241,7 +251,7 @@
     $('langSelect').disabled = on;
     $('precall').classList.toggle('small', on);   // shrink the pre-call card while talking
     $('micBtn').disabled = !on || !(GT.Voice && GT.Voice.canListen());
-    if (!on) $('samples').textContent = '';
+    if (!on) { $('samples').textContent = ''; if (GT.Voice) GT.Voice.stopListening(); }
   }
 
   function renderSamples() {
@@ -258,16 +268,28 @@
   }
 
   // ---------- microphone (only if voice/voice.js is loaded and the browser supports it) ----------
+  // First press: listen (the agent stops talking). Second press while listening: stop and use what was heard.
   async function listen() {
     if (!callRunning() || !GT.Voice) return;
     const btn = $('micBtn');
+    if (S.listening) { GT.Voice.stopListening(); return; }
+    S.listening = true;
     btn.classList.add('on');
     try {
       const heard = await GT.Voice.listen((packs[S.call.lang] || packs.en).locale);
-      if (heard && heard.text) await send(heard.text, heard.confidence);  // low confidence -> agent checks what it heard
+      // The confidence goes to the engine: if the mic was unsure, the agent repeats back what it heard.
+      if (heard && heard.text) await send(heard.text, heard.confidence);
     } catch (e) {
-      addNote('Could not hear that — please type instead.');
+      const why = {
+        'not-allowed': 'The microphone is blocked — allow it in the browser (address bar) or type instead.',
+        'no-speech': 'Did not hear anything — press the mic and speak, or type.',
+        timeout: 'Did not hear anything — press the mic and speak, or type.',
+        aborted: null,
+      };
+      const msg = e in why ? why[e] : 'Could not use the microphone here — please type or tap a sample reply.';
+      if (msg) addNote(msg);
     } finally {
+      S.listening = false;
       btn.classList.remove('on');
     }
   }
@@ -301,6 +323,7 @@
     $('startBtn').onclick = startCall;
     $('endBtn').onclick = hangUp;
     $('micBtn').onclick = listen;
+    $('speakToggle').onchange = () => { if (!$('speakToggle').checked && GT.Voice) GT.Voice.stop(); };
     $('say').onsubmit = (e) => { e.preventDefault(); send($('input').value); };
     document.querySelectorAll('#modeSeg button').forEach((b) => { b.onclick = () => setMode(b.dataset.mode); });
     setMode('auto');

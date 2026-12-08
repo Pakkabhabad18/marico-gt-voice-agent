@@ -214,7 +214,7 @@
       for (const [k, prm] of sideKeys) this._say(k, prm);
 
       // 4. Low speech-recognition confidence: repeat back what we heard before changing the order (CS18).
-      if (opts.confidence !== undefined && opts.confidence < 0.6 && p.items.some((i) => i.qty !== null)) {
+      if (typeof opts.confidence === 'number' && opts.confidence < 0.6 && p.items.some((i) => i.qty !== null)) {
         const items = p.items.filter((i) => i.qty !== null && Array.isArray(i.matches) && i.matches.length === 1)
           .map((i) => ({ sku: i.matches[0].SKU_ID, qty: i.qty }));
         if (items.length) return this._ask({ type: 'checkHeard', items }, 'checkHeard', { items: items.map((i) => ({ qty: i.qty, name: this.cat.label(i.sku) })) });

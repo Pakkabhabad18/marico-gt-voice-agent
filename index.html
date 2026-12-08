@@ -66,7 +66,7 @@
       <div id="samples" class="samples" aria-label="Sample replies"></div>
 
       <form id="say" class="say" autocomplete="off">
-        <button type="button" id="micBtn" class="mic" title="Speak (hold the conversation in your language)" disabled>🎤</button>
+        <button type="button" id="micBtn" class="mic" title="Press, speak your reply, it sends by itself (press again to stop early)" disabled>🎤</button>
         <input id="input" placeholder="Reply as the shopkeeper…" disabled>
         <button id="sendBtn" class="primary" disabled>Send</button>
       </form>
@@ -94,6 +94,7 @@
   </main>
 
   <!-- Data first, then the engine, then the language files, then the screen. -->
+  <script src="config.js?v=1"></script>
   <script src="data/data.js?v=1"></script>
   <script src="engine/catalog.js?v=1"></script>
   <script src="engine/planner.js?v=1"></script>
@@ -112,6 +113,7 @@
   <script src="lang/bn.js?v=1"></script>
   <script src="lang/or.js?v=1"></script>
   <script src="lang/as.js?v=1"></script>
-  <script src="app.js?v=1"></script>
+  <script src="voice/voice.js?v=1"></script>
+  <script src="app.js?v=2"></script>
 </body>
 </html>
