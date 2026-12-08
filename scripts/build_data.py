@@ -23,6 +23,8 @@ XLSX = ROOT / "data" / "Marico_Synthetic_Data.xlsx"
 
 
 def records(df):
+    """Turn a sheet into a list of plain dicts that json.dump can write
+    (Excel dates become "YYYY-MM-DD" text, numpy numbers become normal numbers)."""
     out = []
     for row in df.to_dict(orient="records"):
         clean = {}
