@@ -339,7 +339,7 @@
     renderTools(turn.tools);
     renderChips(turn);
     if (turn.lang !== S.lastLang) { S.lastLang = turn.lang; showVoice(pack); }
-    if ($('speakToggle').checked && GT.Voice) GT.Voice.speak(turn.text, pack.locale).catch(() => {});
+    if ($('speakToggle').checked && GT.Voice) GT.Voice.speak(turn.text, pack.locale, { en: turn.en }).catch(() => {});
   }
 
   // "Speaking Tamil · Sarvam voice" so the tester knows how this language will sound here.
@@ -349,8 +349,14 @@
     if (!GT.Voice) return;
     const how = await GT.Voice.voiceFor(pack.locale);
     const words = how === 'sarvam' ? 'Sarvam voice' : how.startsWith('browser (') ? 'browser voice ' + how.slice(8)
-      : how === 'browser-bn' ? 'Bengali voice (same script)' : how === 'browser-hi' ? 'Hindi voice (same script)' : 'no voice in this browser, text only';
+      : how === 'browser-bn' ? 'Bengali voice (same script)' : how === 'browser-hi' ? 'Hindi voice (same script)'
+      : 'no voice for it in this browser: the English meaning is spoken';
     $('langNow').textContent = `${label} · ${words}`;
+    // This browser cannot choose a voice: everything comes out in the computer's default voice.
+    if (how !== 'sarvam' && GT.Voice.fixedVoice()) {
+      $('langNow').textContent = `${label} · this built-in browser only has the computer's default voice. For the real voice, open this page in Chrome or Edge.`;
+      $('langNow').classList.add('warn');
+    } else $('langNow').classList.remove('warn');
   }
 
   // Right "Order" tab: the lines, the stage, and anything logged for follow-up.

@@ -2,15 +2,16 @@
  * voice/speech_text.js — turns a line on screen into a line the VOICE can say well
  *
  *   GT.SpeechText.forVoice("Saffola Gold 5 litre 12 पीस, MRP 220 रुपये?", 'hi-IN')
- *     -> ["सफोला गोल्ड 5 लीटर 12 पीस एमआरपी 220 रुपये"]   (one entry per sentence)
+ *     -> ["सफोला गोल्ड 5 लीटर 12 पीस, एमआरपी 220 रुपये।"]   (pieces of up to ~140 characters)
  *
  * Why: an Indian-language voice stumbles on English words inside its own script ("Saffola Gold")
  * and some voices read punctuation out loud ("comma", "question mark"). So, before speaking:
  *   1. brand and pack words are written in the call language's own script
  *      (one Devanagari list; other scripts are made from it, see toScript below)
  *   2. "%" becomes the word for percent; symbols are dropped
- *   3. the line is cut into sentences (each spoken separately = a natural pause), and the
- *      remaining punctuation inside a sentence is removed
+ *   3. the line is cut into sentences; exclamation marks, quotes and symbols are removed; a question
+ *      keeps its "?" (the voice raises its pitch), commas stay (every voice treats them as a short pause), and sentences are joined into pieces
+ *      of up to ~140 characters, each ending in a full stop or "?"
  * The screen keeps the original line; only what is spoken changes.
  * ------------------------------------------------------------------------------------------ */
 (function (root, factory) {
@@ -116,7 +117,12 @@
     const out = syl.map((s) => s.c + s.v).join('');
     return out.replace(/aa$/, 'a').replace(/ee$/, 'i').replace(/ee(n)$/, 'i$1');
   }
+  // English shop words keep their English spelling, so the voice says them as people do.
+  const LOAN = { 'पीस': 'piece', 'ऑर्डर': 'order', 'डिस्ट्रीब्यूटर': 'distributor', 'स्टॉक': 'stock', 'रेट': 'rate',
+    'बिलिंग': 'billing', 'मार्जिन': 'margin', 'प्रोडक्ट': 'product', 'सेल्स': 'sales', 'ऑफिसर': 'officer', 'कॉल': 'call',
+    'नोट': 'note', 'डिलीवरी': 'delivery', 'ट्रायल': 'trial', 'टोटल': 'total', 'लीटर': 'litre', 'एमआरपी': 'MRP' };
   function toLatin(text) {
+    text = String(text).replace(/[\u0900-\u0963\u0966-\u097f]+/g, (w) => LOAN[w] || w);
     return String(text).replace(/[\u0900-\u0963\u0966-\u097f]+/g, wordToLatin);
   }
 
@@ -133,10 +139,24 @@
     else if (lang === 'hi' || lang === 'mr' || OFFSET[lang]) {
       for (const [re, said] of wordsFor(lang)) t = t.replace(re, said);
     }
-    return t
-      .split(/[.?!।॥]+/)                                       // sentences
-      .map((s) => s.replace(/[,;:"“”'‘’()[\]{}*_#/\\|<>~`^=+-]+/g, ' ').replace(/\s+/g, ' ').trim())
-      .filter(Boolean);
+    // sentences, each remembering whether it was a question (a voice raises its pitch for "?")
+    const sentences = (t.match(/[^.?!।॥]+[.?!।॥]*/g) || [])
+      .map((s) => ({ q: /\?/.test(s), s: s.replace(/[.?!।॥]+$/, '') }))
+      .map(({ q, s }) => [q, s.replace(/[;:]+/g, ',')                     // a colon / semicolon is a pause, like a comma
+        .replace(/["“”'‘’()[\]{}*_#/\\|<>~`^=+-]+/g, ' ')        // symbols are never read out
+        .replace(/\s*,[\s,]*/g, ', ').replace(/^[\s,]+|[\s,]+$/g, '').replace(/\s+/g, ' ').trim()])
+      .filter(([, s]) => s);
+    // Sentences are joined into pieces of up to ~140 characters, each sentence ending in a full stop
+    // (the Hindi danda for Devanagari). Fewer, longer pieces flow like one person talking; commas stay
+    // as short pauses. Chrome cuts very long pieces off, so a piece never grows past the limit.
+    const stop = (lang === 'hi' || lang === 'mr') && !latin ? '।' : '.';
+    const out = [];
+    for (const [q, s] of sentences) {
+      const piece = s + (q ? '?' : stop), last = out.length - 1;
+      if (last >= 0 && (out[last] + ' ' + piece).length <= 140) out[last] += ' ' + piece;
+      else out.push(piece);
+    }
+    return out;
   }
 
   return { forVoice, toScript, toLatin };

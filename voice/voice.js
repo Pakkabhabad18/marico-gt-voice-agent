@@ -66,7 +66,8 @@
   // language the voice that then says Hindi/Marathi in Latin letters.
   const silent = new Set();
   const latinVoice = {};
-  let utterance = null;    // the sentence being spoken; kept so Chrome cannot drop it before "end"
+  const verified = new Set();   // voices heard speaking an Indian script properly: no need to check again
+  let queued = [];         // the pieces being spoken; kept so Chrome cannot drop them before "end"
 
   // Browser voices for 'ta-IN', best first: same language, female, Chrome's Google voice,
   // "natural"/online quality. Voices found silent are left out. Empty when there are none.
@@ -89,8 +90,8 @@
   }
   const browserVoice = async (locale) => (await browserVoices(locale))[0] || null;
 
-  // Line -> sentences ready for the voice (see voice/speech_text.js). Spoken one at a time:
-  // that gives a natural pause, and Chrome silently stops very long utterances.
+  // Line -> pieces ready for the voice (see voice/speech_text.js): sentences joined up to ~140
+  // characters, commas kept as pauses (Chrome silently stops very long utterances).
   function sentences(text, locale, opts) {
     return GT.SpeechText ? GT.SpeechText.forVoice(text, locale, opts) : [text];
   }
@@ -105,20 +106,26 @@
 
   // Speak one sentence with a browser voice. Resolves on end, on error, or after a time limit
   // worked out from the length (some browsers never fire "end").
-  // Resolves with how long it took (ms).
-  function sayWithBrowser(text, voice) {
+  // Speak pieces back to back with one voice: all are queued at once, so there is no gap between
+  // them. Resolves when the last one ends, with how long the FIRST one took (ms, for the self-check).
+  function sayWithBrowser(pieces, voice) {
     const t0 = Date.now();
+    let firstMs = 1e9;
+    const len = pieces.join(' ').length;
     return Promise.race([
       new Promise((res) => {
-        const u = new SpeechSynthesisUtterance(text);
-        u.voice = voice;
-        u.lang = voice.lang;
-        u.rate = 0.95;            // a little slower: calmer, easier to follow on a busy shop floor
-        u.onend = u.onerror = () => res(Date.now() - t0);
-        utterance = u;
-        synth.speak(u);
+        queued = pieces.map((text, i) => {
+          const u = new SpeechSynthesisUtterance(text);
+          u.voice = voice;
+          u.lang = voice.lang;
+          u.rate = 0.95;          // a little slower: calmer, easier to follow on a busy shop floor
+          if (i === 0) u.onend = u.onerror = () => { firstMs = Date.now() - t0; if (pieces.length === 1) res(firstMs); };
+          if (i === pieces.length - 1 && i > 0) u.onend = u.onerror = () => res(firstMs);
+          return u;
+        });
+        queued.forEach((u) => synth.speak(u));
       }),
-      timeout(3000 + text.length * 120, 1e9),
+      timeout(3000 + len * 120, 1e9).then(() => firstMs),
     ]);
   }
 
@@ -126,29 +133,34 @@
    * self-check: a sentence a voice skipped is said again by the next voice, and when none is
    * left, in Latin letters by the first one (Hindi/Marathi only). Returns false when the browser
    * has no voice at all for the locale. `alive()` is false once the line was stopped/replaced. */
+  // Returns 'spoken', 'none' (no voice for the locale) or 'silent' (every voice skipped the script).
   async function speakLines(text, locale, alive) {
     const lang = locale.slice(0, 2);
     let cands = await browserVoices(locale);
-    let latin = !cands.length && !!latinVoice[lang];       // found earlier in this visit
-    if (!cands.length && !latin) return false;
-    let list = sentences(text, locale, latin ? { latin: true } : undefined);
-    for (let i = 0; i < list.length && alive(); i++) {
+    if (!cands.length && !latinVoice[lang]) return 'none';
+    for (;;) {
+      if (!alive()) return 'spoken';
+      const latin = !cands.length;                          // only the Latin-letters voice is left
       const v = latin ? latinVoice[lang] : cands[0];
-      const ms = await sayWithBrowser(list[i], v);
-      if (!alive() || latin || !skipped(list[i], ms)) continue;
+      const list = sentences(text, locale, latin ? { latin: true } : undefined);
+      if (!list.length) return 'spoken';
+      // A voice not yet heard on this script says the first piece alone, to check it really speaks.
+      const check = !latin && !verified.has(v.name);
+      const ms = await sayWithBrowser(check ? list.slice(0, 1) : list, v);
+      if (!check) return 'spoken';
+      if (!alive()) return 'spoken';
+      if (!skipped(list[0], ms)) {
+        verified.add(v.name);
+        if (list.length > 1) await sayWithBrowser(list.slice(1), v);
+        return 'spoken';
+      }
       silent.add(v.name);                                   // this voice cannot read this script
       cands = await browserVoices(locale);
       if (!cands.length) {
-        if (lang !== 'hi' && lang !== 'mr') return true;    // nothing else can say it; the line is on screen
-        latinVoice[lang] = v;                               // no voice left: Latin letters from now on
-        latin = true;
-        const l2 = sentences(text, locale, { latin: true });
-        if (l2.length !== list.length) { list = l2; i = -1; continue; }
-        list = l2;
+        if (lang !== 'hi' && lang !== 'mr') return 'silent';
+        latinVoice[lang] = v;                               // no voice left: Hindi/Marathi in Latin letters
       }
-      i--;                                                  // say this sentence again
     }
-    return true;
   }
 
   // Sarvam voice through the Worker: POST /tts {text, lang} -> {audio: base64, mime}. 8 s limit.
@@ -185,7 +197,8 @@
   }
 
   let speakId = 0;   // a newer speak() call cancels an older one still running
-  async function speak(text, locale) {
+  // opts.en: the English meaning of the line, said when no voice can say the call language.
+  async function speak(text, locale, opts) {
     stop();
     const id = ++speakId;
     if (!text) return { spoken: false };
@@ -195,11 +208,19 @@
     if ((await sarvamOn()) && id === speakId && (await sayWithWorker(text, locale))) return { spoken: true, by: 'sarvam' };
     if (id !== speakId) return { spoken: false };
     const alive = () => id === speakId;     // false once stopped or replaced by a newer line
+    if (!synth) return { spoken: false, reason: 'no speech in this browser' };
     // 2. The browser's own voice for the language.
-    if (synth && (await speakLines(text, locale, alive))) return { spoken: true, by: 'browser' };
+    let r = await speakLines(text, locale, alive);
+    if (r === 'spoken') return { spoken: true, by: 'browser' };
     // 3. A voice of a language with the same script (Marathi -> Hindi, Assamese -> Bengali).
     const fb = SPEAK_FALLBACK[locale];
-    if (fb && synth && alive() && (await speakLines(fb.fix(text), fb.locale, alive))) return { spoken: true, by: 'browser-' + fb.locale.slice(0, 2) };
+    if (fb && alive()) {
+      const r2 = await speakLines(fb.fix(text), fb.locale, alive);
+      if (r2 === 'spoken') return { spoken: true, by: 'browser-' + fb.locale.slice(0, 2) };
+    }
+    // 4. No voice can say this language here (e.g. Odia on a Mac): say the English meaning,
+    //    so the shopkeeper still hears the agent, as a human caller would switch language.
+    if (opts && opts.en && alive() && (await speakLines(opts.en, 'en-IN', alive)) === 'spoken') return { spoken: true, by: 'browser-en' };
     return { spoken: false, reason: 'no voice for ' + locale };
   }
 
@@ -297,5 +318,9 @@
 
   const canListen = () => !!Rec || (!!worker() && !!root.MediaRecorder);
 
-  GT.Voice = { speak, stop, listen, stopListening, canListen, voiceFor };
+  // Some built-in browsers (the Claude desktop app's) always speak with the computer's default voice,
+  // whatever voice the page picks. The page then tells the tester to open it in Chrome or Edge.
+  const fixedVoice = () => typeof navigator !== 'undefined' && /\bClaude\/\d/.test(navigator.userAgent || '');
+
+  GT.Voice = { speak, stop, listen, stopListening, canListen, voiceFor, fixedVoice };
 })(typeof self !== 'undefined' ? self : this);
