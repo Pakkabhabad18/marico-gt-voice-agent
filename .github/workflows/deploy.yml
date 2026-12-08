@@ -1,0 +1,53 @@
+# Every push to main: run all tests; only if they pass, publish the page on GitHub Pages.
+# A failing test stops the deploy, so the live link always runs code that passed.
+name: Test and deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Scenario and language tests
+        run: node tests/run_tests.js
+      - name: Stress test (random calls, safety rules every turn)
+        run: node tests/stress_test.js 2000
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the site folder (only what the page needs)
+        run: |
+          mkdir -p _site/data
+          cp index.html style.css app.js config.js _site/
+          cp -r engine lang voice _site/
+          cp data/data.js _site/data/
+          # Cache-busting: every deploy gets its own ?v= so browsers load the new files.
+          sed -i -E "s/\?v=[0-9]+/?v=${GITHUB_SHA::7}/g" _site/index.html
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -439,6 +439,7 @@
     /* Returns true if the sentence was an answer to the pending question. */
     _answerPending(p, I) {
       const P = this.pending, T = this.tools;
+      if (!P) return false;                     // no open question (e.g. after a side answer): nothing to answer
       const yes = I.has('yes') && !I.has('no'), no = I.has('no') && !I.has('yes');
       switch (P.type) {
         case 'pitch':
