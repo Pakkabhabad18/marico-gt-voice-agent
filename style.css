@@ -100,6 +100,11 @@ button { cursor: pointer; }
 .act { align-self: flex-start; font-size: 12px; color: var(--good); background: var(--good-soft); border-radius: 99px; padding: 2px 10px; }
 .act.warn { color: var(--warn); background: var(--warn-soft); }
 .note { align-self: center; font-size: 12px; color: var(--muted); text-align: center; }
+.call-card { align-self: stretch; border: 1px solid var(--line); border-left: 4px solid var(--muted); border-radius: 10px; padding: 10px 14px; background: #fff; font-size: 13px; margin-top: 4px; }
+.call-card.ok { border-left-color: var(--good); }
+.call-card .cc-head { margin-bottom: 4px; }
+.call-card ul { margin: 0; padding-left: 18px; }
+.call-card li { margin: 2px 0; }
 
 /* Before a call: what we know and how to try it */
 .intro { display: flex; flex-direction: column; gap: 10px; }

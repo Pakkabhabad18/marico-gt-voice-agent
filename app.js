@@ -407,9 +407,35 @@
     setInCall(false);
     const sum = S.call.summary();
     $('summary').textContent = JSON.stringify(sum, null, 2);
-    addNote(`Call finished · ${sum.outcome ? sum.outcome.replace(/_/g, ' ') : 'ended'} · ${$('timer').textContent}`);
+    $('transcript').append(callCard(sum, $('timer').textContent));
     renderOrder({ cart: S.call.tools.lines(), total: S.call.tools.total() });
     $('chips').textContent = '';
+  }
+
+  /* End-of-call card in the conversation: the result in one line, then every follow-up the call
+   * created (what the sales team or distributor must do next). Built from the call record. */
+  const OUTCOME = { order_placed: 'Order placed', no_order: 'No order today', callback: 'Call back later',
+    do_not_call: 'Do not call again', wrong_person: 'Wrong person', human_escalation: 'Sales officer to call', stockedUp: 'No order (stocked up)' };
+  function callCard(sum, length) {
+    const card = el('div', 'call-card ' + (sum.order ? 'ok' : 'none'));
+    const head = el('div', 'cc-head');
+    head.append(el('b', null, OUTCOME[sum.outcome] || (sum.outcome ? sum.outcome.replace(/_/g, ' ') : 'Call ended')), el('span', 'muted', ' · call length ' + length));
+    card.append(head);
+    const rows = [];
+    if (sum.order) rows.push(`${sum.order.order_id}: ${sum.order.lines.length} line${sum.order.lines.length > 1 ? 's' : ''}, ${rupees(sum.order.total_inr)} at billing price, sent to distributor ${sum.order.distributor_id}`);
+    else if ((sum.cart_unconfirmed || []).length) rows.push(`Not placed: ${sum.cart_unconfirmed.length} line(s) were not confirmed, nothing sent`);
+    else rows.push('Nothing ordered');
+    if (sum.callback) rows.push(`Call back: ${sum.callback.when} (${String(sum.callback.reason).replace(/_/g, ' ')})`);
+    (sum.complaints || []).forEach((c) => rows.push(`Complaint ${c.id} logged, routed to ${c.route}`));
+    (sum.backorders || []).forEach((b) => rows.push(`Short on stock: ${b.qty} × ${catalog.label(b.sku)} to follow up`));
+    if (sum.human) rows.push('Sales officer asked to call back');
+    if (sum.do_not_call) rows.push('Marked do-not-call');
+    (sum.insights || []).forEach((i) => rows.push(`Market note (${String(i.kind).replace(/_/g, ' ')}): "${String(i.text).slice(0, 80)}"`));
+    (sum.discount_requests || []).forEach(() => rows.push('Discount asked: not given, noted for the sales officer'));
+    const ul = el('ul');
+    rows.forEach((r) => ul.append(el('li', null, r)));
+    card.append(ul);
+    return card;
   }
 
   function setInCall(on) {
