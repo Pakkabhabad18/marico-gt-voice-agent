@@ -74,14 +74,63 @@
     return cache[lang];
   }
 
-  /* Text for the voice, as a list of sentences. locale is like 'hi-IN'. */
-  function forVoice(text, locale) {
+  /* Hindi / Marathi written in Latin letters ("मैं बोल रही हूँ" -> "main bol rahi hoon").
+   * Used only as a last resort: some browsers (Chrome on newer Macs) have a Hindi voice that
+   * silently skips every Devanagari letter but reads Latin letters, so it can still say this.
+   * Each consonant carries an "a" unless a vowel sign or ् follows; that "a" is dropped at the end
+   * of a word and between two pronounced syllables ("करते" = kar-te, not ka-ra-te), as Hindi does. */
+  const CONS = { 'क': 'k', 'ख': 'kh', 'ग': 'g', 'घ': 'gh', 'ङ': 'n', 'च': 'ch', 'छ': 'chh', 'ज': 'j', 'झ': 'jh', 'ञ': 'n',
+    'ट': 't', 'ठ': 'th', 'ड': 'd', 'ढ': 'dh', 'ण': 'n', 'त': 't', 'थ': 'th', 'द': 'd', 'ध': 'dh', 'न': 'n', 'प': 'p',
+    'फ': 'ph', 'ब': 'b', 'भ': 'bh', 'म': 'm', 'य': 'y', 'र': 'r', 'ल': 'l', 'ळ': 'l', 'व': 'v', 'श': 'sh', 'ष': 'sh',
+    'स': 's', 'ह': 'h' };
+  const NUKTA = { 'क': 'q', 'ख': 'kh', 'ग': 'g', 'ज': 'z', 'ड': 'r', 'ढ': 'rh', 'फ': 'f' };   // क़ ज़ ड़ फ़ ...
+  const VOWEL = { 'अ': 'a', 'आ': 'aa', 'इ': 'i', 'ई': 'ee', 'उ': 'u', 'ऊ': 'oo', 'ऋ': 'ri', 'ए': 'e', 'ऐ': 'ai',
+    'ओ': 'o', 'औ': 'au', 'ऑ': 'o' };
+  const SIGN = { 'ा': 'aa', 'ि': 'i', 'ी': 'ee', 'ु': 'u', 'ू': 'oo', 'ृ': 'ri', 'े': 'e', 'ै': 'ai', 'ो': 'o', 'ौ': 'au', 'ॉ': 'o' };
+  const DIGIT = (ch) => String(ch.codePointAt(0) - 0x0966);
+  function wordToLatin(w) {
+    const syl = [];                         // { c: consonant(s), v: vowel, inherent: is v the built-in "a" }
+    const ch = [...w];
+    for (let i = 0; i < ch.length; i++) {
+      const x = ch[i];
+      if (CONS[x]) {
+        let c = CONS[x];
+        if (ch[i + 1] === '़') { c = NUKTA[x] || c; i++; }
+        const next = ch[i + 1];
+        if (next === '्') { syl.push({ c, v: '', inherent: false }); i++; }
+        else if (SIGN[next]) { syl.push({ c, v: SIGN[next], inherent: false }); i++; }
+        else syl.push({ c, v: 'a', inherent: true });
+      } else if (VOWEL[x]) syl.push({ c: '', v: VOWEL[x], inherent: false });
+      else if (x === 'ं' || x === 'ँ') { const n = ch[i + 1] && /[पफबभम]/.test(ch[i + 1]) ? 'm' : 'n'; if (syl.length) syl[syl.length - 1].v += n; else syl.push({ c: '', v: n }); }
+      else if (x === 'ः') { if (syl.length) syl[syl.length - 1].v += 'h'; }
+      else if (/[०-९]/.test(x)) syl.push({ c: DIGIT(x), v: '', inherent: false });
+      else syl.push({ c: x, v: '', inherent: false });
+    }
+    // drop the built-in "a": at the end of a word of 2+ syllables, and in V C(a) C V
+    const n = syl.length;
+    if (n > 1 && syl[n - 1].inherent) syl[n - 1].v = '';
+    for (let i = n - 2; i > 0; i--) {
+      if (syl[i].inherent && syl[i - 1].v && syl[i + 1].c && syl[i + 1].v) syl[i].v = '';
+    }
+    // long vowels are written double inside a word, single at its end ("baar", but "liya", "rahi")
+    const out = syl.map((s) => s.c + s.v).join('');
+    return out.replace(/aa$/, 'a').replace(/ee$/, 'i').replace(/ee(n)$/, 'i$1');
+  }
+  function toLatin(text) {
+    return String(text).replace(/[\u0900-\u0963\u0966-\u097f]+/g, wordToLatin);
+  }
+
+  /* Text for the voice, as a list of sentences. locale is like 'hi-IN'.
+   * opts.latin: Hindi/Marathi in Latin letters, English words kept as they are (see toLatin). */
+  function forVoice(text, locale, opts) {
     const lang = String(locale || 'en').slice(0, 2);
+    const latin = !!(opts && opts.latin) && (lang === 'hi' || lang === 'mr');
     let t = String(text || '');
     t = t.replace(/(\d),(?=\d{3}\b)/g, '$1');                 // 1,640 -> 1640
-    t = t.replace(/(\d)\s*%/g, '$1' + (PERCENT[lang] || PERCENT.en));
+    t = t.replace(/(\d)\s*%/g, '$1' + (latin ? (lang === 'mr' ? ' takke' : ' pratishat') : (PERCENT[lang] || PERCENT.en)));
     t = t.replace(/₹\s*(\d+)/g, '$1');
-    if (lang === 'hi' || lang === 'mr' || OFFSET[lang]) {
+    if (latin) t = toLatin(t);
+    else if (lang === 'hi' || lang === 'mr' || OFFSET[lang]) {
       for (const [re, said] of wordsFor(lang)) t = t.replace(re, said);
     }
     return t
@@ -90,5 +139,5 @@
       .filter(Boolean);
   }
 
-  return { forVoice, toScript };
+  return { forVoice, toScript, toLatin };
 });

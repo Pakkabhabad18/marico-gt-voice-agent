@@ -358,6 +358,11 @@ section('8. What the voice is given (no punctuation read out, brand names in the
   check('every line of every language: no punctuation or symbols left, brand names in the script', all, bad);
   check('"42%" is said as a word', ST.forVoice('42% of shops', 'en-IN')[0] === '42 percent of shops' && ST.forVoice('42% दुकानें', 'hi-IN')[0] === '42 प्रतिशत दुकानें');
   check('Tamil: "Livon" ends without an extra vowel', ST.forVoice('Livon', 'ta-IN')[0] === 'லிவோந்');
+  // Last resort when the browser's Hindi voice skips Devanagari: the same line in Latin letters
+  const lat = ST.forVoice('नमस्ते! मैं Marico Mitra बोल रही हूँ। क्या इस बार भी उतना ही भेज दूँ? मार्जिन 20% है', 'hi-IN', { latin: true });
+  check('Hindi in Latin letters for a voice that cannot read Devanagari', JSON.stringify(lat) ===
+    JSON.stringify(['namaste', 'main Marico Mitra bol rahi hoon', 'kya is baar bhi utna hi bhej doon', 'maarjin 20 pratishat hai']), JSON.stringify(lat));
+  check('Latin letters: the final and middle "a" is dropped as Hindi does (karte, samajhte, sahaayak)', ST.toLatin('करते समझते सहायक') === 'karte samajhte sahaayak', ST.toLatin('करते समझते सहायक'));
 }
 
 // =============================================================================================
