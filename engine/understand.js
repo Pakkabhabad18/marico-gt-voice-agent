@@ -192,6 +192,10 @@
   const PERCENT_AFTER = /^(%|percent|pct|pratishat|प्रतिशत|टक्के|ટકા|শতাংশ|ଶତକଡ଼ା|சதவீதம்|శాతం|ಶೇಕಡಾ|ശതമാനം)$/;
   const TIME_AFTER = /^(am|pm|baje|bje|oclock|o'clock|बजे|வாஜே|மணிக்கு|மணி|గంటలకు|గంటల|ಗಂಟೆಗೆ|ಗಂಟೆ|മണിക്ക്|മണി|वाजता|વાગ્યે|টায়|টার|ଟାରେ|ଟା|বজাত)$/;
 
+  // First-word answers (see parse): yes / no said the short way, in Latin letters or as the mic writes them.
+  const FIRST_YES = new Set(['ho', 'hoy', 'hoi', 'ji', 'jee', 'hmm', 'hm', 'hmmm', 'barobar', 'हो', 'होय', 'जी', 'हम्म', 'हम', 'हं', 'हूं', 'बरोबर']);
+  const FIRST_NO = new Set(['na', 'naa', 'nahi', 'ना', 'नको', 'नाही']);
+
   // ---------- 5. the main function ----------
 
   /* parse(text, { lang, common, packs, catalog }) -> parsed turn (see top of file). */
@@ -216,6 +220,10 @@
 
     // Intents: every meaning whose phrase appears in the sentence.
     for (const k in L.intents) if (hasAny(tokens, L.intents[k])) out.intents.add(k);
+    // Short answers people open with: "ho" / "हो" (Marathi yes), "ji", "hmm", "na" / "ना" (no).
+    // Only as the FIRST word: inside a sentence they mean something else ("kya ho gaya", "hai na").
+    if (!out.intents.has('no') && FIRST_YES.has(tokens[0])) out.intents.add('yes');
+    else if (!out.intents.has('yes') && FIRST_NO.has(tokens[0])) out.intents.add('no');
     if (out.intents.has('busy') || out.intents.has('ownerAway') || out.intents.has('human')) out.time = parseTime(tokens, norm);
 
     // --- find every number, unit, size and product word with its position in the sentence ---

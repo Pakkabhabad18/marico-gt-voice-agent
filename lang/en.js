@@ -106,6 +106,8 @@
 
       // --- the retailer's other needs ---
       busy: (p) => `No problem, I will call you back ${p.when}. Thank you!`,
+      greetAskYesNo: (p) => `Sorry, I could not hear you clearly. Is this ${p.shop}? Please just say yes or no.`,
+      lineUnclear: (p) => `Sorry, the line is not clear. I will call you back ${p.when}. Thank you!`,
       notInterested: () => `Okay, no problem. Thank you for your time, have a good day!`,
       stockedUp: () => `Understood, you have enough stock. I will check with you next time. Thank you!`,
       insight: () => `Thanks for telling me, I will pass that to our sales team.`,

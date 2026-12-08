@@ -28,6 +28,10 @@
   // Questions about ONE product that must get an answer before the order is read back.
   // If the shopkeeper talks about something else meanwhile, the question is "parked" and asked again later,
   // so a product they mentioned is never silently dropped.
+  // Devanagari letter -> Latin consonant (vowels and signs drop out), for _namesShop.
+  const DEVA_LATIN = { 'क': 'k', 'ख': 'k', 'ग': 'g', 'घ': 'g', 'च': 'c', 'छ': 'c', 'ज': 'j', 'झ': 'j', 'ट': 't', 'ठ': 't',
+    'ड': 'd', 'ढ': 'd', 'ण': 'n', 'त': 't', 'थ': 't', 'द': 'd', 'ध': 'd', 'न': 'n', 'प': 'p', 'फ': 'f', 'ब': 'b', 'भ': 'b',
+    'म': 'm', 'य': 'y', 'र': 'r', 'ल': 'l', 'व': 'v', 'श': 's', 'ष': 's', 'स': 's', 'ह': 'h', 'ं': 'n' };
   const CLARIFY = ['askQty', 'whichPack', 'whichProduct', 'confirmPick', 'unitClarify', 'overStock', 'whichForQty', 'bigQty'];
 
   class Conversation {
@@ -258,6 +262,21 @@
 
     _when(p) { return p.time || this.r.Preferred_Calling_Window; }
 
+    /* Does the reply name this shop? Compared by consonant outline, so the mic writing the name in
+     * Hindi letters ("प्रोविजन स्टोर" for "Provision Store", "गुप्ता" for "Gupta") still matches.
+     * Words of the shop name with 5+ letters; the first 3 consonants must match. */
+    _namesShop(text) {
+      const outline = (w) => {
+        const t = String(w).toLowerCase()
+          .replace(/[\u0900-\u097f]/g, (ch) => DEVA_LATIN[ch] !== undefined ? DEVA_LATIN[ch] : '')
+          .replace(/([bcdgjkpt])h/g, '$1').replace(/sh/g, 's').replace(/w/g, 'v').replace(/[zq]/g, (c) => (c === 'z' ? 'j' : 'k'))
+          .replace(/[^a-z]/g, '').replace(/[aeiouy]/g, '');
+        return t.slice(0, 3);
+      };
+      const said = new Set(String(text).split(/[\s,.!?।]+/).filter((w) => w.length >= 3).map(outline).filter((o) => o.length === 3));
+      return this.r.Retailer_Name.split(/\s+/).filter((w) => w.length >= 5).some((w) => said.has(outline(w)));
+    }
+
     _handle(p, text, opts) {
       const I = p.intents, T = this.tools;
       const pend = this.pending ? this.pending.type : null;
@@ -303,8 +322,18 @@
           return this._end('notInterested', {}, 'no_order');
         } else if (I.has('whoAreYou')) {
           this._say('whoAmI'); return this._reask();
+        } else if (this._namesShop(text)) {
+          // "Jadhav Provision Store, Rajesh bol raha hai" (even misheard by the mic): they named the shop.
+          T.verify_identity('yes');
+          this.pending = null;
+          return this._pitch();
         } else {
-          return this._reask();
+          // Not understood: ask again; then "just say yes or no"; then a callback instead of a loop.
+          this.idTries = (this.idTries || 0) + 1;
+          if (this.idTries === 1) return this._reask();
+          if (this.idTries === 2) return this._say('greetAskYesNo', { shop: this.r.Retailer_Name });
+          T.schedule_callback(this._when(p), 'line_unclear');
+          return this._end('lineUnclear', { whenRaw: this._when(p) }, 'callback');
         }
       }
 

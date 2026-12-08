@@ -20,7 +20,7 @@
     yes: ['yes', 'yeah', 'yep', 'yup', 'ok', 'okay', 'okk', 'sure', 'correct', 'right', 'confirm', 'confirmed', 'go ahead',
       'place it', 'place the order', 'book it', 'done', 'fine', 'haan', 'haa', 'han', 'ha', 'haanji', 'hanji', 'ji haan', 'jee haan',
       'theek hai', 'thik hai', 'theek', 'thik', 'sahi hai', 'bilkul', 'chalega', 'kar do', 'kar dijiye', 'bhej do', 'bhej dijiye',
-      'pakka', 'speaking', 'bol raha hoon', 'bol rahi hoon', 'main hi hoon', 'ji bolo', 'ji boliye', 'boliye', 'bataiye', 'haan bolo'],
+      'pakka', 'speaking', 'bol raha hoon', 'bol rahi hoon', 'bol raha hu', 'bolta hoon', 'bolta hai', 'main hi hoon', 'main hi hu', 'ji bolo', 'ji boliye', 'boliye', 'bataiye', 'haan bolo'],
     no: ['no', 'nope', 'nahi', 'nahin', 'nai', 'mat', 'not now', 'dont', "don't", 'rehne do', 'rahne do', 'rehne dijiye', 'jane do',
       'chhodo', 'chhod do', 'leave it', 'skip', 'skip it', 'abhi nahi', 'nako'],
     done: ["that's all", 'thats all', 'that is all', 'nothing else', 'no more', 'enough', 'bas', 'bas itna', 'bas itna hi', 'itna hi',
