@@ -1,0 +1,133 @@
+/* ------------------------------------------------------------------------------------------
+ * engine/planner.js — the thinking done BEFORE the phone rings
+ *
+ * For each retailer it decides:
+ *   WHO   to call first   -> call list sorted by a score (skips do-not-call shops)
+ *   WHAT  to offer        -> products that are "due" (time since last order is near the usual gap)
+ *   HOW MUCH              -> the retailer's usual quantity, never more than distributor stock
+ *   ONE cross-sell        -> only if the shop's own history supports it and stock exists
+ *
+ * It is plain arithmetic on the workbook (no AI), so every suggestion can be explained:
+ * the "why" text on each line is shown in the pre-call panel on screen.
+ * ------------------------------------------------------------------------------------------ */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else { root.GT = root.GT || {}; root.GT.Planner = factory(); }
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  // A product is "due" once 80% of the shop's usual buying gap has passed.
+  // Example: buys every 20 days, last bought 17 days ago -> 17/20 = 0.85 -> due.
+  // 80% (not 100%) so we call a little before they run out, not after.
+  const DUE_AT = 0.8;
+  // Keep the call short: offer at most three products; the retailer can always ask for more.
+  const PITCH_LINES = 3;
+
+  // Round to a whole number of pieces, at least 1.
+  function round(x) { return Math.max(1, Math.round(x)); }
+
+  class Planner {
+    constructor(catalog) { this.cat = catalog; }
+
+    /* Full plan for one retailer: every product they buy with its numbers, what to pitch,
+     * what is blocked by stock, the cross-sell, and a priority score for the call list. */
+    plan(retailerId) {
+      const cat = this.cat;
+      const r = cat.retailer(retailerId);
+      if (!r) throw new Error('Unknown retailer ' + retailerId);
+      const dist = r.Distributor_ID;
+      const freq = r.Purchase_Frequency_Days;
+      const bought = new Set(cat.history(retailerId).map((h) => h.SKU_ID));
+
+      const lines = cat.history(retailerId).map((h) => {
+        const p = cat.product(h.SKU_ID);
+        const stock = cat.stockFor(dist, h.SKU_ID);
+        const dueRatio = h.Days_Since_Last_Order / freq;
+        // Usual order size = 2 parts average monthly + 1 part last order.
+        // The average is steady; the last order shows the latest trend. (In this data the last order
+        // is ~0.86 of the monthly average, so the average is close to one order's size.)
+        const usual = round((h.Average_Monthly_Quantity_Units * 2 + h.Last_Order_Quantity_Units) / 3);
+        const suggested = Math.min(usual, stock.units);              // never suggest more than the distributor has
+        // If out of stock, find in-stock alternatives to offer instead.
+        const subs = stock.units > 0 ? [] : cat.substitutes(dist, h.SKU_ID, 2);
+        return {
+          sku: h.SKU_ID, name: cat.label(h.SKU_ID), brand: p.Brand, price: p.Distributor_Billing_Price_INR,
+          last: h.Last_Order_Quantity_Units, previous: h.Previous_Order_Quantity_Units, avgMonthly: h.Average_Monthly_Quantity_Units,
+          daysSince: h.Days_Since_Last_Order, dueRatio: +dueRatio.toFixed(2), due: dueRatio >= DUE_AT,
+          usual, suggested, stock: stock.units, stockStatus: stock.status, substitutes: subs,
+          why: `${h.Days_Since_Last_Order} days since last order vs ${freq}-day cycle; usual ${usual} (avg ${h.Average_Monthly_Quantity_Units}, last ${h.Last_Order_Quantity_Units})` +
+            (stock.units < usual ? `; distributor has ${stock.units}` : ''),
+        };
+      }).sort((a, b) => b.dueRatio - a.dueRatio || b.usual * b.price - a.usual * a.price);
+
+      // Sorted most overdue first. Pitch = due AND in stock. Blocked = due but out of stock.
+      const pitch = lines.filter((l) => l.due && l.stock > 0).slice(0, PITCH_LINES);
+      const blocked = lines.filter((l) => l.due && l.stock === 0);
+      const crossSell = this.crossSell(r, bought, pitch);
+
+      // Priority score for the call list (0 for do-not-call):
+      //   up to 100 points for how overdue the shop is (capped at 2x its cycle)
+      //   + 1 point per Rs 100 of likely order value (capped at twice its typical order)
+      const maxDue = lines.length ? Math.max(...lines.map((l) => l.dueRatio)) : 0;
+      const pitchValue = pitch.reduce((s, l) => s + l.suggested * l.price, 0);
+      const score = r.Do_Not_Call_Flag === 'Yes' ? 0 : Math.round(Math.min(maxDue, 2) * 50 + Math.min(pitchValue, r.Typical_Order_Value_INR * 2) / 100);
+
+      return {
+        retailer: r, distributor: dist, lines, pitch, blocked, crossSell,
+        pitchValue, maxDue: +maxDue.toFixed(2), score,
+        skip: r.Do_Not_Call_Flag === 'Yes' ? 'Do-not-call flag in Retailer_Master' : null,
+        reasons: [
+          `Buys every ${freq} days; most overdue line is at ${Math.round(maxDue * 100)}% of the cycle`,
+          pitch.length ? `Pitch: ${pitch.map((l) => l.suggested + ' x ' + l.name).join(', ')} (about Rs ${pitchValue})` : 'Nothing due yet',
+          blocked.length ? `Out of stock at ${dist}: ${blocked.map((l) => l.name).join(', ')}` : null,
+          crossSell ? `Cross-sell: ${crossSell.name}. ${crossSell.why}` : 'No cross-sell that the history supports',
+        ].filter(Boolean),
+      };
+    }
+
+    /* Picks ONE cross-sell product (or none).
+     * Order of preference:
+     *   1. the workbook's Cross_Sell_Opportunity label, but only when the purchase history agrees
+     *      (our data check found many labels that do not fit, e.g. "Saffola Oats" for shops that already buy oats)
+     *   2. simple rules from the history itself (buys 200 ml -> offer 500 ml, buys Parachute -> offer Saffola, ...)
+     * A product is skipped if the shop already buys it, it is already in the pitch, or the distributor has none.
+     * Quantity is small on purpose (a first trial): 3 pieces, or 12 oats sachets. */
+    crossSell(r, bought, pitch) {
+      const cat = this.cat;
+      const brands = new Set([...bought].map((s) => cat.product(s).Brand));
+      const has = (...skus) => skus.some((s) => bought.has(s));
+      const inPitch = new Set(pitch.map((l) => l.sku));
+      const ok = (sku) => !bought.has(sku) && !inPitch.has(sku) && cat.stockFor(r.Distributor_ID, sku).units > 0;
+      const label = r.Cross_Sell_Opportunity || '';
+      const options = [];
+
+      if (label.startsWith('Parachute 200 ml to 500 ml') && has('P002') && !has('P001'))
+        options.push(['P001', 'Buys Parachute 200 ml often; the 500 ml gives a better margin per ml (label agrees with history)']);
+      if (label.startsWith('Saffola Oats') && !has('P009', 'P010', 'P011'))
+        options.push(['P011', 'Workbook flags oats and the shop has never bought them; 40 g sachets are a low-risk trial']);
+      if (label.startsWith('Livon / Set Wet') && !brands.has('Livon') && !brands.has('Set Wet'))
+        options.push(['P013', 'Workbook flags personal care and the shop has no Livon or Set Wet yet; 50 ml is a small first stock']);
+      // Rules from the history itself (used when the label does not fit or is "No clear opportunity").
+      if (has('P002') && !has('P001')) options.push(['P001', 'Regular buyer of Parachute 200 ml; 500 ml is the natural trade-up']);
+      if (brands.has('Parachute') && !has('P006', 'P007', 'P008')) options.push(['P006', 'Buys Parachute but no Saffola cooking oil yet']);
+      if (has('P006', 'P007', 'P008') && !has('P009', 'P010', 'P011')) options.push(['P011', 'Buys Saffola oil; oats sachets go to the same health-conscious shoppers']);
+      if ((brands.has('Parachute') || brands.has('Nihar')) && !brands.has('Livon')) options.push(['P013', 'Hair-oil buyers also stock a serum; Livon 50 ml is a small first stock']);
+
+      for (const [sku, why] of options) {
+        if (ok(sku)) {
+          const p = cat.product(sku);
+          return { sku, name: cat.label(sku), brand: p.Brand, price: p.Distributor_Billing_Price_INR, qty: sku === 'P011' ? 12 : 3, why, label };
+        }
+      }
+      return null;
+    }
+
+    /* Today's call list: highest score first; do-not-call shops go to the bottom, marked "skip". */
+    callList() {
+      return [...this.cat.retailers.keys()].map((id) => this.plan(id))
+        .sort((a, b) => (a.skip ? 1 : 0) - (b.skip ? 1 : 0) || b.score - a.score);
+    }
+  }
+
+  return Planner;
+});
