@@ -340,6 +340,22 @@ section('7. Sales behaviour (talks like a salesperson, from the shop\'s own hist
   r = call('R042', ['haan ji', 'same as last time bhej do']);
   check('a long list just added is said as a count and total', /^Done, all \d+ products are added\. Your order so far comes to \d+ rupees/.test(r.last.en), r.last.en);
 
+  // Short yes / no the way shopkeepers say it (typed, or as the mic writes it), in Hindi and Marathi.
+  {
+    const confirmed = (rid, w) => { const c = new Conversation({ catalog: cat, planner, retailerId: rid, common, packs }); c.start(); c.respond(w); return !c.ended && c.pending && c.pending.type !== 'identity'; };
+    const yesWords = ['ho', 'हो', 'होय', 'हो हो', 'ho bola', 'barobar', 'बरोबर', 'ji', 'जी', 'hmm', 'हम्म', 'हां', 'हाँ जी', 'हो मी बोलतोय', 'हां मैं ही बोल रहा हूं'];
+    const missed = yesWords.filter((w) => !confirmed('R008', w));
+    check('short yes words in Hindi/Marathi confirm the shop (ho, हो, होय, बरोबर, ji, hmm, ...)', !missed.length, missed.join(', '));
+    const said = ['na', 'ना', 'नाही', 'नको'].filter((w) => { const c = new Conversation({ catalog: cat, planner, retailerId: 'R008', common, packs }); c.start(); c.respond(w); return !c.ended; });
+    check('short no words at "am I speaking with ...?" end the call (wrong person)', !said.length, said.join(', '));
+    check('"ho" inside a Hindi sentence is not a yes ("kya ho gaya")', !parse('kya ho gaya').intents.has('yes'));
+    check('the shop named back, even misheard into Hindi letters, confirms it', confirmed('R008', 'ओम पटेल जनरल स्टोर राजेश सीसी बोलता है'));
+    const c = new Conversation({ catalog: cat, planner, retailerId: 'R008', common, packs }); c.start();
+    const t1 = c.respond('ओम'), t2 = c.respond('क्या'), t3 = c.respond('कौन सा');
+    check('not understood at the start: ask again, then "just say yes or no", then a callback (no endless loop)',
+      /^Just to check/.test(t1.en) && /Please just say yes or no/.test(t2.en) && c.ended && c.summary().callback && c.summary().callback.reason === 'line_unclear', [t1.en, t2.en, t3.en].join(' | '));
+  }
+
   // ---- the 4 bugs found by testing the live page (9 Dec) ----
   // 1. A product question left open is asked again before the read-back, never dropped.
   r = call('R063', ['haan', 'Saffola 5 litre 2 bhejo aur Parachute bada wala 3', 'price kya hai saffola ka?', 'theek hai, aur kuch nahi']);
