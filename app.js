@@ -1,24 +1,23 @@
 /* ------------------------------------------------------------------------------------------
  * app.js — connects the call screen (index.html) to the engine.
  *
- * What happens on the screen:
- *   1. Call list: the planner scores all 100 shops; the most overdue / most valuable come first.
- *      Do-not-call shops stay at the bottom and cannot be called.
- *   2. Pre-call card: for the selected shop, WHY we call and WHAT we will pitch (from the planner).
- *   3. The call: a Conversation (engine/dialogue.js) produces each agent line. The tester plays
- *      the shopkeeper by typing, tapping a sample reply, or speaking into the mic.
- *   4. Right side: the order as the tools built it, every tool call with its result, and the
- *      final summary that would go to the order system.
+ * On the screen:
+ *   left    Call list. The planner scores all 100 shops; the most overdue / valuable come first.
+ *           Do-not-call shops stay at the bottom and cannot be called.
+ *   middle  The phone call. Before the call: what we know about the shop and how to try it.
+ *           During the call: Marico Mitra's lines (with the English meaning), the shopkeeper's
+ *           replies, a green ✓ note for every action (order line added, complaint logged...),
+ *           and quick-reply chips that follow the question the agent just asked.
+ *   right   Order (live), Shop (purchase history and why we call), Products (price, margin,
+ *           stock at this shop's distributor), Details (every tool call + the final record).
  *
- * Modes (top right):
- *   Rules — word lists only. Always works, no internet or keys needed.
- *   LLM   — the AI model (through our Cloudflare Worker) reads each sentence.
- *   Auto  — rules first; the AI is asked only when the rules could not understand the sentence.
- * In every mode the numbers (price, stock, quantity limits) come from the data and the tools,
- * never from the AI. If the AI is down or slow, the call carries on with the rules.
- *
- * Voice (GT.Voice) and the AI (GT.LLM) are separate files. This screen uses them only if they are
- * loaded and working, so typing always works even with no microphone and no AI.
+ * Who understands the shopkeeper (top right):
+ *   Rules  word lists only. Always works, no internet or keys.
+ *   AI     the AI (through our Cloudflare Worker) reads every sentence.
+ *   Auto   rules first; the AI only when the rules could not understand.
+ * When the AI is reachable (Auto or AI), it also RE-SAYS each agent line in natural spoken
+ * language (engine/llm.js talk); a check keeps every number and product name the same, otherwise
+ * the scripted line is used. Prices, stock and order rules always come from the data and the tools.
  * ------------------------------------------------------------------------------------------ */
 (function () {
   'use strict';
@@ -36,81 +35,167 @@
   // ---------- screen state ----------
   const S = {
     list: planner.callList(),  // every shop's plan, best first
-    selected: null,            // Retailer_ID on the pre-call card
+    selected: null,            // Retailer_ID shown in the middle
     call: null,                // the running Conversation
     mode: 'auto',
-    busy: false,               // true while waiting for a reply (stops double sends)
+    busy: false,               // waiting for a reply (stops double sends)
+    started: 0,                // call start time, for the timer
+    aiOn: false,               // AI reachable
   };
 
-  /* Sample replies, so a tester who cannot type a script can still run a full call.
-   * Hinglish / English ones work in every call (all languages are understood everywhere).
-   * Each language also gets a few lines in its own script. */
-  const SAMPLES_COMMON = [
-    'Haan ji, bol raha hoon', 'Haan, jo bola wahi bhej do', 'Parachute 500 ml 20 piece bhej do',
-    'Kitne ka hai?', 'Stock hai kya?', 'Bas itna hi', 'Haan, confirm karo', 'Busy hoon, shaam ko call karo',
-    'Abhi stock bhara hai', 'Hindi mein baat karo', 'Speak in English',
-  ];
-  const SAMPLES_NATIVE = {
-    hi: ['हाँ जी', 'पैराशूट 500 एमएल दस पीस भेज दो, बस', 'नहीं', 'हाँ', 'अभी व्यस्त हूँ, शाम को कॉल करो'],
-    ta: ['ஆமா சொல்லுங்க', 'பாராசூட் 500 எம்எல் பத்து பீஸ் அனுப்புங்க, அவ்வளவு தான்', 'வேண்டாம்', 'சரி', 'இப்போ பிஸி, மாலை கூப்பிடுங்க'],
-    te: ['అవును చెప్పండి', 'పారాచూట్ 500 ఎంఎల్ పది పీస్ పంపండి, అంతే', 'వద్దు', 'సరే', 'ఇప్పుడు బిజీ, సాయంత్రం కాల్ చేయండి'],
-    kn: ['ಹೌದು ಹೇಳಿ', 'ಪ್ಯಾರಾಚೂಟ್ 500 ಎಂಎಲ್ ಹತ್ತು ಪೀಸ್ ಕಳಿಸಿ, ಅಷ್ಟೇ', 'ಬೇಡ', 'ಸರಿ', 'ಈಗ ಬಿಸಿ, ಸಂಜೆ ಕಾಲ್ ಮಾಡಿ'],
-    ml: ['അതെ പറഞ്ഞോളൂ', 'പാരച്യൂട്ട് 500 എംഎൽ പത്ത് പീസ് അയയ്ക്കൂ, മതി', 'വേണ്ട', 'ശരി', 'ഇപ്പോൾ ബിസി, വൈകുന്നേരം വിളിക്കൂ'],
-    mr: ['होय बोला', 'पॅराशूट 500 एमएल दहा पीस पाठवा, एवढंच', 'नको', 'ठीक आहे', 'आता बिझी आहे, संध्याकाळी फोन करा'],
-    gu: ['હા બોલો', 'પેરાશૂટ 500 એમએલ દસ પીસ મોકલી દો, બસ', 'ના', 'હા', 'હમણાં બીઝી છું, સાંજે ફોન કરજો'],
-    bn: ['হ্যাঁ বলুন', 'প্যারাসুট 500 এমএল দশ পিস পাঠিয়ে দিন, ব্যাস', 'না', 'হ্যাঁ', 'এখন ব্যস্ত, সন্ধ্যায় ফোন করুন'],
-    or: ['ହଁ କୁହନ୍ତୁ', 'ପାରାସୁଟ୍ 500 ଏମଏଲ ଦଶ ପିସ୍ ପଠାନ୍ତୁ, ଏତିକି', 'ନାହିଁ', 'ହଁ', 'ଏବେ ବ୍ୟସ୍ତ, ସନ୍ଧ୍ୟାରେ ଫୋନ୍ କରନ୍ତୁ'],
-    as: ['হয় কওক', 'পেৰাচুট 500 এমএল দহটা পিচ পঠিয়াই দিয়ক, ইমানেই', 'নালাগে', 'হয়', 'এতিয়া ব্যস্ত, সন্ধিয়া ফোন কৰক'],
-  };
-
-  // Small helper: make an element with a class and text (text is never parsed as HTML).
+  // Small helper: element with a class and text (text is never parsed as HTML).
   function el(tag, cls, text) {
     const e = document.createElement(tag);
     if (cls) e.className = cls;
     if (text != null) e.textContent = text;
     return e;
   }
+  const rupees = (n) => '₹' + Number(n).toLocaleString('en-IN');
 
-  // ================= 1. call list =================
+  // ================= left: call list =================
+  function renderKpis() {
+    const toCall = S.list.filter((p) => !p.skip);
+    const dnc = S.list.length - toCall.length;
+    // Likely order value if every shop takes its opening offer + reminders (in lakh rupees).
+    const value = toCall.reduce((s, p) => s + p.pitchValue, 0);
+    const box = $('kpis');
+    box.textContent = '';
+    [[toCall.length, 'to call'], ['₹' + (value / 100000).toFixed(1) + 'L', 'likely orders'], [dnc, 'do not call']].forEach(([n, t]) => {
+      const k = el('div', 'kpi');
+      k.append(el('b', null, String(n)), el('span', null, t));
+      box.append(k);
+    });
+  }
+
   function renderList() {
     const q = $('search').value.trim().toLowerCase();
     const ol = $('callList');
     ol.textContent = '';
     S.list.forEach((p, i) => {
       const r = p.retailer;
-      const hay = `${r.Retailer_Name} ${r.City} ${r.Preferred_Language} ${r.Retailer_ID}`.toLowerCase();
-      if (q && !hay.includes(q)) return;
+      if (q && !`${r.Retailer_Name} ${r.City} ${r.Preferred_Language} ${r.Retailer_ID}`.toLowerCase().includes(q)) return;
       const li = el('li', (p.skip ? 'skip ' : '') + (r.Retailer_ID === S.selected ? 'sel' : ''));
       li.append(el('span', 'name', `${i + 1}. ${r.Retailer_Name}`));
       li.append(p.skip ? el('span', 'tag bad', 'Do not call') : el('span', 'score', String(p.score)));
-      li.append(el('span', 'meta', `${r.Retailer_ID} · ${r.City} · ${r.Preferred_Language} · ${r.Outlet_Type}`));
+      li.append(el('span', 'meta', `${r.City} · ${r.Preferred_Language} · ${p.pitch.length ? 'due now' : 'not due'}`));
+      li.title = 'Priority score: how overdue the shop is + likely order value';
       li.onclick = () => { if (!callRunning()) select(r.Retailer_ID); };
       ol.append(li);
     });
   }
 
-  // ================= 2. pre-call card =================
+  // ================= selecting a shop =================
   function select(rid) {
     S.selected = rid;
     const p = planner.plan(rid), r = p.retailer;
-    const box = $('precall');
-    box.textContent = '';
-    box.append(el('h3', null, r.Retailer_Name));
-    box.append(el('div', 'facts',
-      `${r.City}, ${r.State} · ${r.Outlet_Type} · ${r.Retailer_Segment} segment · distributor ${p.distributor} · ` +
-      `best time ${r.Preferred_Calling_Window} · usual order Rs ${r.Typical_Order_Value_INR}`));
-    const ul = el('ul');
-    if (p.skip) ul.append(el('li', null, `Not calling: ${p.skip}`));
-    p.reasons.forEach((t) => ul.append(el('li', null, t)));
-    box.append(ul);
-
-    // Language: the shop's preferred one by default; the tester can pick another before the call.
+    $('avatar').textContent = r.Retailer_Name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+    $('shopName').textContent = r.Retailer_Name;
+    $('shopMeta').textContent = `${r.City}, ${r.State} · ${r.Outlet_Type} · ${r.Preferred_Language} · best time ${r.Preferred_Calling_Window}`;
     $('langSelect').value = LANG_CODE[r.Preferred_Language] || 'en';
     $('startBtn').disabled = !!p.skip;
+    $('startBtn').title = p.skip ? 'This shop asked not to be called' : 'Start the call';
+    $('timer').textContent = '';
+    renderIntro(p);
+    renderShop(p);
+    renderProducts(p);
+    renderOrder({ cart: [], total: 0 });
+    $('orderState').textContent = 'no call';
+    $('orderState').className = 'pill';
+    $('events').textContent = '';
+    $('toolLog').textContent = '';
+    $('summary').textContent = 'Appears when the call ends.';
+    $('langNow').textContent = '';
+    $('chips').textContent = '';
     renderList();
   }
 
-  // ================= 3. the call =================
+  // Middle panel before the call: why this shop, what the agent will offer, how to try it.
+  function renderIntro(p) {
+    const box = $('transcript');
+    box.textContent = '';
+    const wrap = el('div', 'intro');
+    const why = el('div', 'card');
+    why.append(el('b', null, p.skip ? 'Not calling this shop' : 'Why call now'));
+    const ul = el('ul');
+    (p.skip ? [p.skip] : p.reasons).forEach((t) => ul.append(el('li', null, t)));
+    why.append(ul);
+    const how = el('div', 'card');
+    how.append(el('b', null, 'How to try it'));
+    const ol = el('ol');
+    ['Press 📞 Call. Marico Mitra greets the shop and checks who is speaking.',
+      'Reply as the shopkeeper: type, tap a quick reply, or press 🎤 and speak (Chrome / Edge).',
+      'Try anything: "what should I order?", "what did I buy last time?", the price or margin of a product, change a quantity, a complaint, "call me in the evening", or switch language.',
+      'Watch the order build on the right. Shop and Products show what the agent knows.'].forEach((t) => ol.append(el('li', null, t)));
+    how.append(ol);
+    wrap.append(why, how);
+    box.append(wrap);
+  }
+
+  // Right "Shop" tab: the facts, the purchase history, and this call's plan (from the planner).
+  function renderShop(p) {
+    const r = p.retailer, box = $('tab-shop');
+    box.textContent = '';
+    const dl = el('dl', 'facts');
+    [['Shop', `${r.Retailer_Name} (${r.Retailer_ID})`], ['Type', `${r.Outlet_Type}, ${r.Retailer_Segment} segment`],
+      ['Distributor', p.distributor], ['Best time', r.Preferred_Calling_Window], ['Buys every', `${r.Purchase_Frequency_Days} days`],
+      ['Usual order', rupees(r.Typical_Order_Value_INR)], ['Likes', r.Preferred_Brands || '-'], ['Priority', `${p.score} / call ${p.skip ? 'blocked' : 'today'}`]]
+      .forEach(([k, v]) => { dl.append(el('dt', null, k), el('dd', null, v)); });
+    box.append(dl);
+
+    box.append(el('h3', null, 'Purchase history'));
+    const t = el('table', 'tbl');
+    const head = el('tr');
+    ['Product', 'Last', 'Avg/mo', 'Days ago', 'Stock'].forEach((h, i) => head.append(el('th', i ? 'n' : null, h)));
+    const thead = el('thead');
+    thead.append(head);
+    t.append(thead);
+    const tb = el('tbody');
+    p.lines.forEach((l) => {
+      const tr = el('tr');
+      const name = el('td', null, l.name);
+      if (l.due) name.append(' ', el('span', 'tag due', 'due'));
+      const days = el('td', 'n');
+      days.append(String(l.daysSince));
+      const bar = el('div', 'bar'), fill = el('i');
+      fill.style.width = Math.min(100, l.dueRatio * 100) + '%';     // how far into its usual buying gap
+      bar.append(fill);
+      days.append(bar);
+      tr.append(name, el('td', 'n', `${l.last}`), el('td', 'n', String(l.avgMonthly)), days,
+        el('td', 'n', l.stock > 0 ? String(l.stock) : 'out'));
+      tr.title = l.why;
+      tb.append(tr);
+    });
+    t.append(tb);
+    box.append(t);
+
+    box.append(el('h3', null, 'Plan for this call'));
+    const plan = [];
+    if (p.pitch.length) plan.push(`Open with: same as last time, ${p.pitch.map((l) => `${l.repeatQty} × ${l.name}`).join(', ')}`);
+    if (p.remind.length) plan.push(`Remind before closing: ${p.remind.slice(0, 3).map((l) => l.name).join(', ')}`);
+    if (p.crossSell) plan.push(`One suggestion: ${p.crossSell.name} — ${p.crossSell.why}. ${p.crossSell.peerShare}% of ${p.crossSell.outletType} shops stock it; margin ${rupees(p.crossSell.margin)}/piece`);
+    if (p.blocked.length) plan.push(`Out of stock at ${p.distributor}: ${p.blocked.map((l) => l.name).join(', ')} (offer a substitute)`);
+    if (!plan.length) plan.push('Nothing due: ask what they need.');
+    plan.forEach((t) => box.append(el('p', 'reason', '• ' + t)));
+  }
+
+  // Right "Products" tab: all 20 products at this shop's distributor. Tapping one asks about it.
+  function renderProducts(p) {
+    const tb = $('productBody');
+    tb.textContent = '';
+    catalog.products.forEach((x) => {
+      const stock = catalog.stockFor(p.distributor, x.SKU_ID).units;
+      const tr = el('tr', 'click');
+      const name = el('td', null, catalog.label(x.SKU_ID));
+      name.append(el('div', 'sub', `MRP ${rupees(x.MRP_INR)}`));
+      tr.append(name, el('td', 'n', rupees(x.Distributor_Billing_Price_INR)), el('td', 'n', rupees(x.MRP_INR - x.Distributor_Billing_Price_INR)),
+        el('td', 'n', stock > 0 ? String(stock) : 'out'));
+      tr.title = 'During a call: ask the agent about this product';
+      tr.onclick = () => { if (callRunning()) send(`${catalog.label(x.SKU_ID)} ka rate kya hai?`); };
+      tb.append(tr);
+    });
+  }
+
+  // ================= the call =================
   const callRunning = () => S.call && !S.call.ended;
 
   function startCall() {
@@ -118,12 +203,23 @@
     S.call = new GT.Conversation({ catalog, planner, retailerId: S.selected, packs, common: GT.common, lang: $('langSelect').value });
     $('transcript').textContent = '';
     $('toolLog').textContent = '';
-    $('summary').textContent = 'The summary appears when the call ends.';
-    $('summaryBox').open = false;
+    $('events').textContent = '';
+    $('summary').textContent = 'Appears when the call ends.';
+    S.started = Date.now();
+    S.lastLang = null;
+    tick();
     setInCall(true);
+    addNote('Calling ' + S.call.r.Retailer_Name + '…');
     showAgent(S.call.start());
-    renderSamples();
     $('input').focus();
+  }
+
+  // Call timer (mm:ss) in the shop header.
+  function tick() {
+    if (!S.started) return;
+    const s = Math.floor((Date.now() - S.started) / 1000);
+    $('timer').textContent = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+    if (callRunning()) setTimeout(tick, 1000);
   }
 
   function hangUp() {
@@ -134,18 +230,20 @@
     finishCall();
   }
 
-  /* The tester's reply. Decide who understands it (rules or AI), get the agent's reply, show it. */
+  /* The shopkeeper's reply: who understands it (rules or AI), the agent's reply, then show it. */
   async function send(text, confidence) {
     text = (text || '').trim();
     if (!text || !callRunning() || S.busy) return;
     S.busy = true;
     $('input').value = '';
-    addMsg('retailer', text, null, S.listening ? `Shopkeeper · heard by mic${confidence ? ' (' + Math.round(confidence * 100) + '% sure)' : ''}` : null);
+    $('chips').textContent = '';
+    addMsg('retailer', text, null, S.listening ? `Shopkeeper · heard by mic${confidence ? ' (' + Math.round(confidence * 100) + '% sure)' : ''}` : 'Shopkeeper');
     try {
-      showAgent(await reply(text, confidence));
+      const turn = await reply(text, confidence);
+      await naturalise(turn, text);
+      showAgent(turn);
     } catch (e) {
-      // Should never happen; if it does, the call still has to carry on.
-      console.error(e);
+      console.error(e);                       // should never happen; the call must still carry on
       showAgent(S.call.respond(text));
     } finally {
       S.busy = false;
@@ -153,83 +251,140 @@
     }
   }
 
-  /* Rules / LLM / Auto. The AI only turns the sentence into the same "parsed turn" the rules make;
+  /* Rules / AI / Auto. The AI only turns the sentence into the same "parsed turn" the rules make;
    * the dialogue engine and the tools still decide everything. Any AI failure falls back to rules. */
   async function reply(text, confidence) {
     const call = S.call;
-    const aiReady = GT.LLM && GT.LLM.ready();
-    if (S.mode === 'rules' || !aiReady) { S.lastAI = null; return call.respond(text, { confidence }); }
-
     S.lastAI = null;
+    if (S.mode === 'rules' || !S.aiOn) return call.respond(text, { confidence });
     const rules = call.understand(text);
-    if (S.mode === 'auto' && !call.isUnclear(rules)) return call.respond(text, { confidence });   // rules were sure
+    if (S.mode === 'auto' && !call.isUnclear(rules)) return call.respond(text, { confidence });   // the rules were sure
 
-    // If the AI is slow, say a short filler ("one second") so the line is not silent.
+    // If the AI is slow, a short filler ("one moment") so the line is not silent.
     const filler = setTimeout(() => {
       const pack = packs[call.lang] || packs.en;
-      addNote(`Agent: "${pack.say.filler()}" (AI is thinking)`);
+      addNote(`Marico Mitra: "${pack.say.filler()}"`);
       if ($('speakToggle').checked && GT.Voice) GT.Voice.speak(pack.say.filler(), pack.locale).catch(() => {});
     }, 1200);
     const ai = await GT.LLM.understand(text, call).catch(() => null);  // null = AI down, slow or unsure
     clearTimeout(filler);
-    if (!ai) { S.lastAI = 'AI unavailable, rules used'; return call.respond(text, { confidence }); }
-    S.lastAI = `AI (${ai.provider}, ${ai.ms} ms)`;
+    if (!ai) { S.lastAI = 'rules (AI did not answer)'; return call.respond(text, { confidence }); }
+    S.lastAI = `AI ${ai.ms} ms`;
     return call.respond(text, { parsed: ai.parsed, freeAnswer: ai.freeAnswer, confidence });
   }
 
+  /* AI talks: when the AI is on (not in Rules mode), it re-says the scripted line naturally.
+   * engine/llm.js checks numbers, products and script; if anything changed, the script stays. */
+  async function naturalise(turn, heard) {
+    turn.spokenBy = null;
+    if (S.mode === 'rules' || !S.aiOn || !GT.LLM.talk) return;
+    const a = await GT.LLM.talk(turn, heard, S.call).catch(() => null);
+    if (a && a.text) { turn.scripted = turn.text; turn.text = a.text; turn.spokenBy = 'AI'; }
+    else if (a && a.rejected) turn.spokenBy = `script (AI version rejected: ${a.rejected})`;
+  }
+
   // ---------- showing turns ----------
-  function addMsg(who, text, en, sub) {
+  function addMsg(who, text, en, sub, extra) {
     const box = $('transcript');
     const m = el('div', 'msg ' + who);
-    if (sub) m.append(el('div', 'who', sub));
+    if (sub) {
+      const w = el('div', 'who', sub);
+      if (extra) w.append(el('span', 'ai', extra));
+      m.append(w);
+    }
     m.append(el('div', null, text));
-    if (en && en !== text) m.append(el('div', 'en', en));   // English meaning under non-English lines
+    if (en && en !== text) m.append(el('div', 'en', en));   // English meaning under other languages
     box.append(m);
     box.scrollTop = box.scrollHeight;
   }
-  const addNote = (t) => addMsg('note', t);
+  const addNote = (t) => { const n = el('div', 'note', t); $('transcript').append(n); };
+
+  // "✓ Added Saffola Gold 5 litre × 12" — one short note per action, from the tool log.
+  function actionNotes(tools) {
+    const box = $('transcript');
+    const name = (sku) => catalog.label(sku);
+    tools.forEach((t) => {
+      const a = t.args || {}, r = t.result || {};
+      let text = null, warn = false;
+      switch (t.tool) {
+        case 'verify_identity': text = a.answer === 'yes' ? 'Identity confirmed' : a.answer === 'proxy' ? 'Speaking to staff, not the owner' : 'Wrong person — no shop details shared'; break;
+        case 'set_line': if (r.ok) text = r.before ? `Changed ${name(a.sku)}: ${r.before} → ${r.after}` : `Added ${name(a.sku)} × ${r.after}`;
+          else if (r.error === 'over_stock') { text = `Only ${r.available} of ${name(a.sku)} in stock`; warn = true; }
+          else if (r.error === 'out_of_stock') { text = `${name(a.sku)} is out of stock`; warn = true; } break;
+        case 'remove_line': if (r.ok !== false) text = `Removed ${name(a.sku)}`; break;
+        case 'clear_cart': text = 'Order cleared'; break;
+        case 'read_back': text = `Order read back: ${r.lines.length} line${r.lines.length === 1 ? '' : 's'}, ${rupees(r.total)}`; break;
+        case 'confirm_order': if (r.ok && !r.duplicate) text = `Order ${r.order_id} sent to distributor ${S.call.tools.dist}`; else if (!r.ok) { text = 'Not placed: ' + r.error.replace(/_/g, ' '); warn = true; } break;
+        case 'schedule_callback': text = `Callback booked: ${r.when}`; break;
+        case 'log_complaint': text = `Complaint ${r.id} logged for the sales officer`; warn = true; break;
+        case 'request_human': text = 'Sales officer will call back'; break;
+        case 'set_dnc': text = 'Do-not-call recorded'; warn = true; break;
+        case 'log_insight': text = 'Market note saved for the sales team'; break;
+        case 'request_discount': text = 'Discount request noted (no discount given)'; break;
+        case 'log_backorder': text = `Back-order noted: ${a.qty} × ${name(a.sku)}`; break;
+        default: break;
+      }
+      if (text) box.append(el('div', 'act' + (warn ? ' warn' : ''), (warn ? '! ' : '✓ ') + text));
+    });
+  }
 
   function showAgent(turn) {
     const pack = packs[turn.lang] || packs.en;
-    const how = S.lastAI || (S.call.transcript.length > 1 ? 'rules' : '');   // who understood the shopkeeper's line
-    addMsg('agent', turn.text, turn.en, `Agent · ${pack.name}${how ? ' · understood by ' + how : ''}`);
+    actionNotes(turn.tools);
+    const how = S.lastAI ? 'understood by ' + S.lastAI : '';
+    const extra = turn.spokenBy === 'AI' ? 'AI-spoken' : null;
+    addMsg('agent', turn.text, turn.en, `Marico Mitra · ${pack.name}${how ? ' · ' + how : ''}`, extra);
+    if (turn.spokenBy && turn.spokenBy !== 'AI') addNote(turn.spokenBy);
     renderOrder(turn);
     renderTools(turn.tools);
-    if (turn.lang !== S.lastLang) { S.lastLang = turn.lang; renderSamples(); showVoice(pack); }
+    renderChips(turn);
+    if (turn.lang !== S.lastLang) { S.lastLang = turn.lang; showVoice(pack); }
     if ($('speakToggle').checked && GT.Voice) GT.Voice.speak(turn.text, pack.locale).catch(() => {});
   }
 
-  /* "Speaking: தமிழ் · browser voice" — tells the tester how this language will sound here
-   * (a browser may lack some languages; then Sarvam, a same-script voice, or text only). */
+  // "Speaking Tamil · Sarvam voice" so the tester knows how this language will sound here.
   async function showVoice(pack) {
-    const label = `Speaking: ${pack.native || pack.name}`;
+    const label = `Speaking ${pack.name}${pack.native && pack.code !== 'en' ? ' (' + pack.native + ')' : ''}`;
     $('langNow').textContent = label;
     if (!GT.Voice) return;
     const how = await GT.Voice.voiceFor(pack.locale);
-    const words = { browser: 'browser voice', sarvam: 'Sarvam voice', 'browser-bn': 'Bengali voice (same script)', 'browser-hi': 'Hindi voice (same script)', none: 'no voice in this browser — text only' };
-    $('langNow').textContent = `${label} · ${words[how]}`;
+    const words = how === 'sarvam' ? 'Sarvam voice' : how.startsWith('browser (') ? 'browser voice ' + how.slice(8)
+      : how === 'browser-bn' ? 'Bengali voice (same script)' : how === 'browser-hi' ? 'Hindi voice (same script)' : 'no voice in this browser, text only';
+    $('langNow').textContent = `${label} · ${words}`;
   }
 
+  // Right "Order" tab: the lines, the stage, and anything logged for follow-up.
   function renderOrder(turn) {
     const body = $('orderBody');
     body.textContent = '';
-    turn.cart.forEach((l) => {
+    (turn.cart || []).forEach((l) => {
       const tr = el('tr');
-      tr.append(el('td', null, l.name), el('td', 'n', String(l.qty)), el('td', 'n', String(l.amount)));
+      tr.append(el('td', null, l.name), el('td', 'n', String(l.qty)), el('td', 'n', rupees(l.price || catalog.product(l.sku).Distributor_Billing_Price_INR)), el('td', 'n', rupees(l.amount)));
       body.append(tr);
     });
-    if (!turn.cart.length) { const tr = el('tr'); tr.append(el('td', null, 'Nothing yet'), el('td'), el('td')); body.append(tr); }
-    $('orderTotal').textContent = String(turn.total);
+    if (!(turn.cart || []).length) { const tr = el('tr'); const td = el('td', 'muted', 'Nothing yet'); td.colSpan = 4; tr.append(td); body.append(tr); }
+    $('orderTotal').textContent = rupees(turn.total || 0);
+    if (!S.call) return;
 
-    // Status pill: what stage the order is at, read from the tool state.
     const st = S.call.tools.state, pill = $('orderState');
-    if (st.order) { pill.textContent = `confirmed ${st.order.order_id}`; pill.className = 'pill good'; }
+    if (st.order) { pill.textContent = `confirmed · ${st.order.order_id}`; pill.className = 'pill good'; }
     else if (st.readBackVersion === st.version && st.cart.length) { pill.textContent = 'read back, waiting for yes'; pill.className = 'pill warn'; }
     else if (st.cart.length) { pill.textContent = 'building'; pill.className = 'pill'; }
     else { pill.textContent = S.call.ended ? 'no order' : 'empty'; pill.className = 'pill'; }
+
+    const sum = S.call.summary(), ev = $('events');
+    ev.textContent = '';
+    const add = (t) => ev.append(el('div', 'event', t));
+    (sum.complaints || []).forEach((c) => add(`Complaint ${c.id}: "${c.text}" → ${c.route}`));
+    if (sum.callback) add(`Callback: ${sum.callback.when} (${sum.callback.reason.replace(/_/g, ' ')})`);
+    if (sum.human) add('Sales officer to call back');
+    (sum.discount_requests || []).forEach((d) => add(`Discount asked: "${d.text}"`));
+    (sum.backorders || []).forEach((b) => add(`Back-order: ${b.qty} × ${catalog.label(b.sku)}`));
+    (sum.insights || []).forEach((i) => add(`Market note (${i.kind}): "${i.text}"`));
+    if (sum.do_not_call) add('Do-not-call: never call this number again');
   }
 
-  /* One line per tool call, e.g. "set_line P001 x 20 -> ok" or "set_line P003 x 90 -> over_stock (60 left)". */
+  // Right "Details" tab: one line per tool call, e.g. "set_line sku=P001 qty=20 → ok".
   function renderTools(list) {
     const ol = $('toolLog');
     list.forEach((t) => {
@@ -238,37 +393,53 @@
       let out = r.ok === false ? r.error + (r.available != null ? ` (${r.available} left)` : '') : 'ok';
       if (r.order_id) out = `${r.duplicate ? 'already placed ' : ''}${r.order_id}`;
       if (r.outcome) out = r.outcome;
-      const li = el('li', r.ok === false ? 'fail' : 'ok', `${t.tool} ${args} → ${out}`);
-      ol.append(li);
+      ol.append(el('li', r.ok === false ? 'fail' : 'ok', `${t.tool} ${args} → ${out}`));
     });
-    ol.parentElement.scrollTop = ol.parentElement.scrollHeight;
   }
 
   function finishCall() {
     setInCall(false);
     const sum = S.call.summary();
     $('summary').textContent = JSON.stringify(sum, null, 2);
-    $('summaryBox').open = true;
-    addNote(`Call finished — outcome: ${sum.outcome}`);
+    addNote(`Call finished · ${sum.outcome ? sum.outcome.replace(/_/g, ' ') : 'ended'} · ${$('timer').textContent}`);
     renderOrder({ cart: S.call.tools.lines(), total: S.call.tools.total() });
+    $('chips').textContent = '';
   }
 
   function setInCall(on) {
-    $('startBtn').disabled = on;
-    $('endBtn').disabled = !on;
+    $('startBtn').hidden = on;
+    $('endBtn').hidden = !on;
     $('input').disabled = !on;
     $('sendBtn').disabled = !on;
     $('langSelect').disabled = on;
-    $('precall').classList.toggle('small', on);   // shrink the pre-call card while talking
     $('micBtn').disabled = !on || !(GT.Voice && GT.Voice.canListen());
-    if (!on) { $('samples').textContent = ''; if (GT.Voice) GT.Voice.stopListening(); }
+    if (!on && GT.Voice) GT.Voice.stopListening();
   }
 
-  function renderSamples() {
-    const box = $('samples');
+  /* Quick replies that fit the question the agent just asked (what a real shopkeeper might say).
+   * Hinglish / English work in every call language; one line in the call's own script is added. */
+  const NATIVE_YES = { hi: 'हाँ जी', ta: 'ஆமாம், சரி', te: 'అవును, సరే', kn: 'ಹೌದು, ಸರಿ', ml: 'അതെ, ശരി', mr: 'हो, ठीक आहे',
+    gu: 'હા, બરાબર', bn: 'হ্যাঁ, ঠিক আছে', or: 'ହଁ, ଠିକ୍ ଅଛି', as: 'হয়, ঠিক আছে' };
+  function renderChips(turn) {
+    const box = $('chips');
     box.textContent = '';
     if (!callRunning()) return;
-    const list = (SAMPLES_NATIVE[S.call.lang] || []).concat(SAMPLES_COMMON);
+    const P = S.call.pending || {};
+    let list;
+    switch (P.type) {
+      case 'identity': list = ['Haan ji, boliye', 'Who is this?', 'Owner bahar hai, shaam ko call karo', 'Wrong number']; break;
+      case 'pitch': list = ['Haan, bhej do', 'Kya lena chahiye mujhe?', 'Pichli baar kya liya tha?', 'Sirf Parachute 500 ml 10 bhejo', 'Abhi stock bhara hai', 'Busy hoon, baad mein call karo']; break;
+      case 'askQty': case 'whichForQty': case 'unitClarify': list = ['10', '24 piece', 'Pichli baar jitna', 'Rehne do']; break;
+      case 'whichPack': case 'whichProduct': case 'confirmPick':
+        list = (P.options || []).map((s) => P.type === 'whichPack' ? catalog.product(s).Pack_Size : catalog.label(s)).concat(P.type === 'confirmPick' ? ['Haan wahi', 'Nahi'] : []); break;
+      case 'remind': case 'crossSell': list = ['Haan, daal do', 'Margin kitna milega?', 'Nahi, rehne do']; break;
+      case 'bigQty': case 'overStock': list = ['Haan', 'Nahi, 20 hi bhejo']; break;
+      case 'confirm': list = ['Haan, confirm karo', 'Ek minute, Saffola Gold 1 litre 5 aur add karo', 'Nahi, kuch badalna hai']; break;
+      case 'correct': list = ['Quantity 15 kar do', 'Nahi, sab theek hai']; break;
+      case 'checkHeard': list = ['Haan sahi', 'Nahi']; break;
+      default: list = ['Bas itna hi', 'Aur kya hai aapke paas?', 'Saffola Gold 1 litre 5 bhej do', 'Total kitna hua?', 'Last week 2 bottle toot ke aaye the', 'Speak in English'];
+    }
+    if (NATIVE_YES[S.call.lang] && ['identity', 'pitch', 'remind', 'crossSell', 'confirm', 'bigQty'].includes(P.type)) list = [NATIVE_YES[S.call.lang]].concat(list);
     list.forEach((t) => {
       const b = el('button', null, t);
       b.type = 'button';
@@ -277,8 +448,8 @@
     });
   }
 
-  // ---------- microphone (only if voice/voice.js is loaded and the browser supports it) ----------
-  // First press: listen (the agent stops talking). Second press while listening: stop and use what was heard.
+  // ---------- microphone (only if voice/voice.js is loaded and the browser can listen) ----------
+  // First press: listen (the agent stops talking). Second press: stop and use what was heard.
   async function listen() {
     if (!callRunning() || !GT.Voice) return;
     const btn = $('micBtn');
@@ -291,12 +462,12 @@
       if (heard && heard.text) await send(heard.text, heard.confidence);
     } catch (e) {
       const why = {
-        'not-allowed': 'The microphone is blocked — allow it in the browser (address bar) or type instead.',
+        'not-allowed': 'The microphone is blocked — allow it in the address bar, or type instead.',
         'no-speech': 'Did not hear anything — press the mic and speak, or type.',
         timeout: 'Did not hear anything — press the mic and speak, or type.',
         aborted: null,
       };
-      const msg = e in why ? why[e] : 'Could not use the microphone here — please type or tap a sample reply.';
+      const msg = e in why ? why[e] : 'Could not use the microphone here — please type or tap a quick reply.';
       if (msg) addNote(msg);
     } finally {
       S.listening = false;
@@ -304,7 +475,12 @@
     }
   }
 
-  // ---------- mode switch ----------
+  // ---------- tabs, mode, AI status ----------
+  function showTab(name) {
+    document.querySelectorAll('.tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === name)));
+    document.querySelectorAll('.side .tab').forEach((t) => { t.hidden = t.id !== 'tab-' + name; });
+  }
+
   function setMode(m) {
     S.mode = m;
     document.querySelectorAll('#modeSeg button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.mode === m)));
@@ -312,11 +488,11 @@
 
   async function checkAI() {
     const s = $('aiStatus');
-    const ok = GT.LLM ? await GT.LLM.check().catch(() => false) : false;
-    s.textContent = ok ? 'AI: connected' : 'AI: offline — using rules';
-    s.className = 'status ' + (ok ? 'ok' : 'off');
-    document.querySelector('#modeSeg [data-mode="llm"]').disabled = !ok;
-    if (!ok && S.mode === 'llm') setMode('auto');
+    S.aiOn = GT.LLM ? await GT.LLM.check().catch(() => false) : false;
+    s.textContent = S.aiOn ? 'AI: on (understands + talks)' : 'AI: offline · rules mode';
+    s.className = 'status ' + (S.aiOn ? 'ok' : 'off');
+    document.querySelector('#modeSeg [data-mode="llm"]').disabled = !S.aiOn;
+    if (!S.aiOn && S.mode === 'llm') setMode('auto');
   }
 
   // ================= start-up =================
@@ -329,15 +505,17 @@
       sel.append(o);
     });
     $('search').oninput = renderList;
-    $('precall').onclick = () => $('precall').classList.remove('small');
     $('startBtn').onclick = startCall;
     $('endBtn').onclick = hangUp;
     $('micBtn').onclick = listen;
     $('speakToggle').onchange = () => { if (!$('speakToggle').checked && GT.Voice) GT.Voice.stop(); };
     $('say').onsubmit = (e) => { e.preventDefault(); send($('input').value); };
     document.querySelectorAll('#modeSeg button').forEach((b) => { b.onclick = () => setMode(b.dataset.mode); });
+    document.querySelectorAll('.tabs button').forEach((b) => { b.onclick = () => showTab(b.dataset.tab); });
     setMode('auto');
-    select(S.list[0].retailer.Retailer_ID);
+    renderKpis();
+    const first = S.list.find((p) => !p.skip) || S.list[0];
+    select(first.retailer.Retailer_ID);
     checkAI();
   }
 

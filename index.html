@@ -2,98 +2,115 @@
 <!--
   index.html — the call screen (the only page; GitHub Pages serves it as the live link).
 
-  Three columns:
-    left   = today's call list (who to call first, and why)
-    middle = the call itself (transcript, with the English meaning under every agent line)
-    right  = the order as it is being built, the tool log, and the end-of-call summary
+  Three columns on a laptop (stacked on a phone):
+    left   = today's call list, best shop to call first
+    middle = the phone call: shop header, call button, conversation, smart replies, mic / type box
+    right  = tabs: the live Order, the Shop (purchase history and why we call),
+             Products (prices, margin, stock) and Details (every tool call + the end-of-call record)
 
-  No build step: the scripts below are loaded in order and each one adds itself to window.GT.
-  The ?v= number on each file makes browsers fetch the new copy after every deploy.
+  No build step: the scripts at the bottom load in order and each adds itself to window.GT.
+  The ?v= number on each file is replaced on every deploy so browsers fetch the new copy.
 -->
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>GT Voice Agent — kirana order calls in 10 languages</title>
+  <title>Marico Mitra — AI order calls to kirana shops</title>
   <link rel="stylesheet" href="style.css?v=1">
 </head>
 <body>
   <header class="top">
     <div class="brand">
-      <strong>GT Voice Agent</strong>
-      <span class="sub">AI telecalling for kirana orders · 10 Indian languages</span>
+      <span class="logo" aria-hidden="true">M</span>
+      <div>
+        <strong>Marico Mitra</strong>
+        <span class="sub">AI sales calls to kirana shops · 10 Indian languages</span>
+      </div>
     </div>
     <div class="controls">
-      <!-- Rules = word lists only, works with no keys. LLM = the AI model understands. Auto = rules first, AI when rules are unsure. -->
-      <div class="seg" id="modeSeg" role="radiogroup" aria-label="Understanding mode">
-        <button data-mode="auto" role="radio">Auto</button>
-        <button data-mode="rules" role="radio">Rules</button>
-        <button data-mode="llm" role="radio">LLM</button>
+      <!-- Auto = rules first, AI only when they are unsure. Rules = no AI at all. AI = the AI reads every sentence. -->
+      <div class="seg" id="modeSeg" role="radiogroup" aria-label="Who understands the shopkeeper">
+        <button data-mode="auto" role="radio" title="Rules first; the AI helps only when the rules are unsure">Auto</button>
+        <button data-mode="rules" role="radio" title="Word lists only. Works with no internet or keys">Rules</button>
+        <button data-mode="llm" role="radio" title="The AI reads every sentence">AI</button>
       </div>
       <label class="toggle" title="Speak the agent's lines aloud"><input type="checkbox" id="speakToggle" checked> Voice</label>
-      <span class="status" id="aiStatus" title="Is the AI server reachable?">AI: checking…</span>
+      <span class="status" id="aiStatus" title="Is the AI reachable through our Worker?">AI: checking…</span>
     </div>
   </header>
 
   <main class="grid">
-    <!-- LEFT: call list -->
+    <!-- LEFT: who to call -->
     <section class="panel list" aria-label="Call list">
-      <div class="panel-head">
-        <h2>Today's calls</h2>
-        <input id="search" type="search" placeholder="Search shop, city, language">
-      </div>
+      <h2>Today's calls</h2>
+      <div class="kpis" id="kpis"></div>
+      <input id="search" type="search" placeholder="Search shop, city, language">
       <ol id="callList" class="calls"></ol>
     </section>
 
-    <!-- MIDDLE: the call -->
-    <section class="panel call" aria-label="Call">
-      <div id="precall" class="precall"></div>
-
-      <div class="call-bar">
-        <label>Language
-          <select id="langSelect"></select>
-        </label>
-        <span class="lang-now" id="langNow" title="Language the agent is speaking right now"></span>
-        <span class="spacer"></span>
-        <button id="startBtn" class="primary">Start call</button>
-        <button id="endBtn" class="ghost" disabled>Hang up</button>
+    <!-- MIDDLE: the phone call -->
+    <section class="panel phone" aria-label="Call">
+      <div class="shop-head">
+        <div class="avatar" id="avatar">?</div>
+        <div class="shop-id">
+          <div class="shop-name" id="shopName"></div>
+          <div class="shop-meta" id="shopMeta"></div>
+        </div>
+        <div class="call-ctl">
+          <select id="langSelect" title="Language the agent opens the call in"></select>
+          <span class="timer" id="timer"></span>
+          <button id="startBtn" class="call-btn">📞 Call</button>
+          <button id="endBtn" class="end-btn" hidden>End</button>
+        </div>
       </div>
+      <div class="voice-line" id="langNow"></div>
 
-      <div id="transcript" class="transcript" aria-live="polite">
-        <p class="hint">Pick a shop on the left and press <b>Start call</b>. You play the shopkeeper: type, tap a sample reply, or press the mic and speak.</p>
-      </div>
+      <div id="transcript" class="transcript" aria-live="polite"></div>
 
-      <div id="samples" class="samples" aria-label="Sample replies"></div>
+      <div id="chips" class="chips" aria-label="Quick replies"></div>
 
       <form id="say" class="say" autocomplete="off">
-        <button type="button" id="micBtn" class="mic" title="Press, speak your reply, it sends by itself (press again to stop early)" disabled>🎤</button>
+        <button type="button" id="micBtn" class="mic" title="Press and speak; it sends by itself (press again to stop)" disabled>🎤</button>
         <input id="input" placeholder="Reply as the shopkeeper…" disabled>
-        <button id="sendBtn" class="primary" disabled>Send</button>
+        <button id="sendBtn" class="send" disabled>Send</button>
       </form>
     </section>
 
-    <!-- RIGHT: order, tools, summary -->
-    <section class="panel side" aria-label="Order">
-      <h2>Order <span id="orderState" class="pill">no call</span></h2>
-      <table class="order">
-        <thead><tr><th>Product</th><th class="n">Qty</th><th class="n">Rs</th></tr></thead>
-        <tbody id="orderBody"></tbody>
-        <tfoot><tr><td>Total</td><td></td><td class="n" id="orderTotal">0</td></tr></tfoot>
-      </table>
+    <!-- RIGHT: order, shop, products, details -->
+    <section class="panel side" aria-label="Order and shop details">
+      <nav class="tabs" role="tablist">
+        <button role="tab" data-tab="order" aria-selected="true">Order</button>
+        <button role="tab" data-tab="shop">Shop</button>
+        <button role="tab" data-tab="products">Products</button>
+        <button role="tab" data-tab="details">Details</button>
+      </nav>
 
-      <details open>
-        <summary>Tool log <small>(every action the agent took, with the result)</small></summary>
+      <div class="tab" id="tab-order">
+        <div class="order-head"><span>Current order</span><span id="orderState" class="pill">no call</span></div>
+        <table class="tbl">
+          <thead><tr><th>Product</th><th class="n">Qty</th><th class="n">Rate</th><th class="n">₹</th></tr></thead>
+          <tbody id="orderBody"></tbody>
+          <tfoot><tr><td>Total (billing price)</td><td></td><td></td><td class="n" id="orderTotal">0</td></tr></tfoot>
+        </table>
+        <div id="events" class="events"></div>
+      </div>
+
+      <div class="tab" id="tab-shop" hidden></div>
+      <div class="tab" id="tab-products" hidden>
+        <p class="muted small">Prices at this shop's distributor. Margin = MRP − billing price. During a call, tap a product to ask about it.</p>
+        <table class="tbl"><thead><tr><th>Product</th><th class="n">Price</th><th class="n">Margin</th><th class="n">Stock</th></tr></thead>
+          <tbody id="productBody"></tbody></table>
+      </div>
+      <div class="tab" id="tab-details" hidden>
+        <h3>Tool log <small>every action the agent took, with the result</small></h3>
         <ol id="toolLog" class="tools"></ol>
-      </details>
-
-      <details id="summaryBox">
-        <summary>Call summary <small>(what goes to the order system / CRM)</small></summary>
-        <pre id="summary">The summary appears when the call ends.</pre>
-      </details>
+        <h3>Call record <small>what goes to the order system / CRM</small></h3>
+        <pre id="summary">Appears when the call ends.</pre>
+      </div>
     </section>
   </main>
 
-  <!-- Data first, then the engine, then the language files, then the screen. -->
+  <!-- Data first, then the engine, then the language files, then voice, then the screen. -->
   <script src="config.js?v=1"></script>
   <script src="data/data.js?v=1"></script>
   <script src="engine/catalog.js?v=1"></script>
@@ -114,7 +131,8 @@
   <script src="lang/bn.js?v=1"></script>
   <script src="lang/or.js?v=1"></script>
   <script src="lang/as.js?v=1"></script>
+  <script src="voice/speech_text.js?v=1"></script>
   <script src="voice/voice.js?v=1"></script>
-  <script src="app.js?v=2"></script>
+  <script src="app.js?v=1"></script>
 </body>
 </html>
