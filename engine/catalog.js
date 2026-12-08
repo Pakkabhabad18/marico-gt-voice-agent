@@ -83,7 +83,12 @@
         if (core.length) list = core;
       }
       if (q.category) {
-        const byCat = list.filter((p) => p.Category.toLowerCase() === q.category);
+        let byCat = list.filter((p) => p.Category.toLowerCase() === q.category);
+        // Plain "coconut oil" means the plain oils (Parachute / Nihar), not the Jasmine or Aloe hair oils.
+        if (q.category === 'coconut oil' && !q.line) {
+          const plain = byCat.filter((p) => /coconut oil/i.test(p.Product_Name));
+          if (plain.length) byCat = plain;
+        }
         if (byCat.length) list = byCat;
       }
       if (!q.brand && !q.line && !q.category) return [];
