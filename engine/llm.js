@@ -34,6 +34,8 @@
     credit: 'asks about payment or credit', whoAreYou: 'asks who is calling', sizes: 'asks which sizes there are',
     competitor: 'mentions another company / its offer', remove: 'wants a product taken out of the order', cancelOrder: 'cancels the whole order',
     repeat: 'asks to repeat', greeting: 'greets / small talk',
+    advice: 'asks what they should order / what is due / for a suggestion', history: 'asks what they bought last time',
+    catalog: 'asks what products we have / what is new',
   };
   const LANGS = ['en', 'hi', 'ta', 'te', 'kn', 'ml', 'mr', 'gu', 'bn', 'or', 'as'];
 
@@ -161,7 +163,12 @@
       // Exception: the word lists see several packs ("saffola wala") and the AI picked one of them using
       // the conversation (e.g. the pack the agent just offered): then the AI's pick is used.
       const options = r ? (Array.isArray(r.matches) ? r.matches : (r.matches && r.matches.list) || []) : [];
-      if (prod && options.length > 1 && options.some((m) => m.SKU_ID === prod.SKU_ID)) matches = [prod];
+      // But a size word the shopkeeper said ("BADA dabba", "chhota wala") is a question only they can answer:
+      // if the rules read the whole sentence as "the big/small one of these" and the AI picked a different
+      // pack, keep the rules' reading, so the agent asks "by the big one, do you mean ...?".
+      const sized = prod && p.items.find((x) => !Array.isArray(x.matches) && x.matches && x.matches.list.some((m) => m.SKU_ID === prod.SKU_ID));
+      if (sized && sized.matches.pick.SKU_ID !== prod.SKU_ID) { matches = sized.matches; q = sized.q; }
+      else if (prod && options.length > 1 && options.some((m) => m.SKU_ID === prod.SKU_ID)) matches = [prod];
       else if (r) { matches = r.matches; q = r.q; } else matches = [prod];   // AI unsure of the pack: q keeps "big"/"small" so the agent asks the right question
       if (!matches || (Array.isArray(matches) && !matches.length)) continue;
       // a dozen is 12 pieces; "box" stays a box so the agent asks how many pieces that is
@@ -231,5 +238,86 @@
     return out;
   }
 
-  return { check, ready: () => isReady, understand, buildPrompt, toParsed, readJSON, INTENTS };
+  // =========================================================================================
+  // AI TALKS: the rules decided WHAT to say (the reply line, with its numbers from the tools).
+  // The AI only re-says it the way a warm, patient salesperson would, in the call language.
+  // checkReply() then makes sure nothing that matters changed; if anything did, the rules' line is used.
+  // =========================================================================================
+
+  const LANG_NAME = { en: 'English', hi: 'Hindi', ta: 'Tamil', te: 'Telugu', kn: 'Kannada', ml: 'Malayalam', mr: 'Marathi',
+    gu: 'Gujarati', bn: 'Bengali', or: 'Odia', as: 'Assamese' };
+
+  function buildTalkPrompt(line, en, heard, call) {
+    const lang = LANG_NAME[call.lang] || 'English';
+    const said = call.transcript.filter((t) => t.who === 'agent').slice(-3).map((t) => t.text).join(' / ');
+    const system = [
+      'You are Marico Mitra, a warm, patient woman from Marico calling a kirana shopkeeper she knows, to take their order.',
+      `Below is what the order system decided to say next. Say it in your own words the way a friendly local salesperson`,
+      `really talks on the phone: casual everyday spoken ${lang}` +
+        (call.lang === 'en' ? ' (Indian English)' : ` in ${lang} script, mixing in common English shop words (order, piece, stock, margin) as people do`) +
+        '. Do NOT copy it word for word; it is a script, you are a person. React briefly to what the shopkeeper just said when it fits.',
+      'Hard rules (the order depends on them):',
+      '- Same meaning, and end with the same question if there is one.',
+      '- Keep EVERY number in digits exactly as written. Never add a number, price, product, offer, discount or promise.',
+      '- Write product names exactly as given, in English letters (e.g. "Saffola Gold 5 litre").',
+      '- Short: one or two spoken sentences, about as long as the original. Do not repeat what you said in the last turns.',
+      '- Do not call the shopkeeper by any name (you do not know it); "ji" or "aap" is fine.',
+      'Return only what you would say.',
+    ].join('\n');
+    const user = `Your last turns: ${said || '(none)'}\nShopkeeper just said: "${heard}"\nOrder system says to say: "${line}"\n(meaning in English: "${en}")`;
+    return { system, user };
+  }
+
+  // Share of a text's letters that are in the language's own script (0..1).
+  function scriptShare(text, lang) {
+    const [a, b] = BLOCK[lang] || BLOCK.en;
+    const letters = [...text].filter((ch) => /\p{L}|\p{M}/u.test(ch));
+    return letters.length ? letters.filter((ch) => ch.codePointAt(0) >= a && ch.codePointAt(0) <= b).length / letters.length : 0;
+  }
+  const SHOP_WORDS = /\b(order|orders|piece|pieces|pcs|stock|margin|mrp|ok|okay|add|note|list|total|price|rate|rupees?|delivery|distributor|sir|ji|marico|mitra|ai|trial|suggestion|product|products|item|items|sure|thank you|thanks)\b/gi;
+  const numbersIn = (t) => (Understand.normalise(t).match(/\d+(?:\.\d+)?/g) || []).sort().join(',');
+
+  /* Is the AI's version safe to speak instead of the rules' line? Returns null if yes, else the reason. */
+  function checkReply(orig, out, call) {
+    if (!out || typeof out !== 'string') return 'empty';
+    out = out.trim().replace(/^["“']|["”']$/g, '');
+    if (out.length < orig.length * 0.4 || out.length > orig.length * 1.8 + 40) return 'length';
+    if (numbersIn(out) !== numbersIn(orig)) return 'numbers changed';            // prices, quantities, totals
+    for (const p of call.cat.products) {                                          // every product named stays named
+      const label = call.cat.label(p.SKU_ID);
+      if (orig.includes(label) !== out.includes(label)) return 'product names changed';
+    }
+    if (/\?\s*$/.test(orig) && !/[?？]\s*$/.test(out)) return 'question lost';    // the shopkeeper must know they are asked
+    // Script check on the words that should be in the call language: product names and the English
+    // shop words people mix in ("order", "piece", "stock") are left out before counting.
+    const own = (t) => call.cat.products.reduce((x, p) => x.split(call.cat.label(p.SKU_ID)).join(' '), t).replace(SHOP_WORDS, ' ');
+    if (call.lang !== 'en' && scriptShare(own(out), call.lang) < 0.6) return 'wrong script';
+    const NEW_PROMISE = /discount|free|offer|scheme|guarantee|छूट|मुफ्त|फ्री/i;
+    if (NEW_PROMISE.test(out) && !NEW_PROMISE.test(orig)) return 'new promise';
+    return null;
+  }
+
+  /* Ask the AI to re-say the agent's line. Resolves to { text, ms, provider } or null (use the rules' line). */
+  async function talk(turn, heard, call, opts) {
+    if (!worker() || !turn || !turn.text || turn.text.length < 25) return null;   // short lines are fine as they are
+    // Always the exact scripted line: the greeting (says it is an AI, asks for the shop), the order
+    // read-back and the end of the call. Those words matter more than sounding natural.
+    if (turn.pending === 'identity' || turn.pending === 'confirm' || turn.ended) return null;
+    const { system, user } = buildTalkPrompt(turn.text, turn.en, heard, call);
+    const t0 = Date.now();
+    try {
+      const r = await fetchWithLimit(worker() + '/llm', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ system, user, temperature: 0.7 }),
+      }, (opts && opts.timeoutMs) || 4000);
+      if (!r.ok) return null;
+      const j = await r.json();
+      const text = String(j.content || '').trim().replace(/^["“']|["”']$/g, '');
+      const why = checkReply(turn.text, text, call);
+      return why ? { rejected: why, ms: Date.now() - t0 } : { text, ms: Date.now() - t0, provider: j.provider };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  return { check, ready: () => isReady, understand, buildPrompt, toParsed, readJSON, INTENTS, talk, checkReply, buildTalkPrompt };
 });

@@ -65,6 +65,8 @@ async function withLimit(url, opts, ms) {
 // ---------- /llm : Sarvam first, Gemini as backup ----------
 async function llm(body, env) {
   const system = String(body.system || ''), user = String(body.user || '');
+  // Understanding wants steady answers (0.2); re-saying a line naturally wants a little variety (up to 0.8).
+  const temperature = Math.min(0.8, Math.max(0, Number(body.temperature) || 0.2));
   if (!user || system.length + user.length > 12000) throw fail('bad request', 400);
   const messages = [{ role: 'system', content: system }, { role: 'user', content: user }];
   const t0 = Date.now();
@@ -75,7 +77,7 @@ async function llm(body, env) {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'api-subscription-key': env.SARVAM_API_KEY },
         // reasoning_effort null = thinking off: about 1 s instead of several
-        body: JSON.stringify({ model: 'sarvam-105b', messages, temperature: 0.2, max_tokens: 400, reasoning_effort: null }),
+        body: JSON.stringify({ model: 'sarvam-105b', messages, temperature, max_tokens: 400, reasoning_effort: null }),
       }, 6000);
       if (r.ok) {
         const j = await r.json();
@@ -88,7 +90,7 @@ async function llm(body, env) {
     const r = await withLimit(GEMINI, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: 'Bearer ' + env.GEMINI_API_KEY },
-      body: JSON.stringify({ model: env.GEMINI_MODEL || 'gemini-3.1-flash-lite', messages, temperature: 0.2 }),
+      body: JSON.stringify({ model: env.GEMINI_MODEL || 'gemini-3.1-flash-lite', messages, temperature }),
     }, 9000);
     if (r.ok) {
       const j = await r.json();
