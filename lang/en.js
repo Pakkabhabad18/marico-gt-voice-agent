@@ -103,7 +103,7 @@
       inStock: (p) => `Yes, ${p.name} is available.`,
       lowStock: (p) => `${p.name} is available, but only ${p.units} pieces are left with your distributor.`,
       sizes: (p) => `${p.family} comes in ${join(p.sizes)}.`,
-      total: (p) => (p.count ? `So far ${p.count} items, total ${rs(p.total)}.` : `Nothing is in the order yet.`),
+      total: (p) => (p.count ? `So far ${p.count} ${p.count === 1 ? 'item' : 'items'}, total ${rs(p.total)}.` : `Nothing is in the order yet.`),
       delivery: () => `The order goes to your distributor right after this call, and they deliver on their usual schedule.`,
       credit: () => `Payment terms stay the same as with your distributor. I can't change them on this call.`,
       whoAmI: () => `I am Marico's AI ordering assistant, calling to take your order. I can also connect you to a sales officer.`,

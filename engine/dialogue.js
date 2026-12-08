@@ -256,7 +256,8 @@
       }
 
       // 10. "A few more than last time": never guess a number (CS11).
-      if (I.has('vague')) {
+      // ("aur kuch nahi" = "nothing more" also contains "kuch" = "some", so "done"/"no" win.)
+      if (I.has('vague') && !I.has('done') && !I.has('no')) {
         const sku = this.focus || (this.plan.pitch[0] && this.plan.pitch[0].sku);
         const line = sku && this.plan.lines.find((l) => l.sku === sku);
         if (sku) this.pending = { type: 'askQty', sku };

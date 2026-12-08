@@ -1,0 +1,134 @@
+/* lang/mr.js — Marathi. Same shape as lang/en.js (see the notes there).
+ * (Plain "हो" = yes is left out: in Hindi "हो" is an everyday verb, "कैसे हो".)
+ * Marathi shares the Devanagari script with Hindi; engine/understand.js tells them apart by
+ * common words (आहे, नको, पाहिजे...). Romanised Marathi ("ho", "nako", "pathva") is listed too. */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else { root.GT = root.GT || {}; root.GT.lang = root.GT.lang || {}; root.GT.lang.mr = factory(); }
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  const item = (l) => `${l.name} ${l.qty} पीस`;
+  const join = (a) => (a.length <= 1 ? a.join('') : a.slice(0, -1).join(', ') + ' आणि ' + a[a.length - 1]);
+  const rs = (n) => `${n} रुपये`;
+  const when = (w) => {
+    let m = w.match(/^(\d\d:\d\d)-(\d\d:\d\d)$/);
+    if (m) return `${m[1]} ते ${m[2]} दरम्यान`;
+    m = w.match(/^(today|tomorrow)(?: (.+))?$/);
+    if (!m) return w;
+    const day = m[1] === 'today' ? 'आज' : 'उद्या';
+    const part = { morning: 'सकाळी', afternoon: 'दुपारी', evening: 'संध्याकाळी' }[m[2]];
+    if (!m[2]) return day;
+    return part ? `${day} ${part}` : `${day} ${m[2]} नंतर`;
+  };
+
+  return {
+    code: 'mr', name: 'Marathi', native: 'मराठी', locale: 'mr-IN',
+    words: {
+      intents: {
+        yes: ['होय', 'हो ना', 'हो हो', 'बरं', 'ठीक आहे', 'चालेल', 'पाठवा', 'टाका', 'बोला', 'बोलतोय', 'hoy', 'ho na', 'chalel', 'pathva', 'taka', 'bola'],
+        no: ['नाही', 'नको', 'nako', 'nahi'],
+        done: ['बस', 'एवढंच', 'इतकंच', 'बाकी काही नको', 'evdhach', 'itkach', 'baki kahi nako'],
+        busy: ['बिझी', 'नंतर फोन करा', 'नंतर कॉल करा', 'वेळ नाही', 'nantar call kara', 'vel nahi'],
+        notInterested: ['काही नको', 'ऑर्डर नको', 'kahi nako', 'order nako'],
+        stockedUp: ['स्टॉक आहे', 'माल आहे', 'माल भरलेला आहे', 'stock aahe', 'maal aahe'],
+        human: ['माणसाशी बोलायचं', 'सेल्समन', 'मॅनेजर', 'manasashi bolaycha'],
+        dnc: ['फोन करू नका', 'कॉल करू नका', 'परत फोन करू नका', 'phone karu naka', 'call karu naka'],
+        complaint: ['तक्रार', 'कंप्लेंट', 'चुकीचा', 'कमी आला', 'कमी आले', 'फुटलेला', 'लीक', 'खराब', 'kami aala', 'chukicha'],
+        discount: ['डिस्काउंट', 'सूट', 'रेट कमी करा', 'rate kami kara'],
+        wrongPerson: ['चुकीचा नंबर', 'रॉंग नंबर', 'इथे असं कोणी नाही', 'mi nahi'],
+        ownerAway: ['मालक नाहीत', 'शेठ नाहीत', 'बाहेर गेले', 'malak nahit'],
+        vague: ['थोडं जास्त', 'थोडे', 'थोडं', 'thoda jasta', 'thode'],
+        sameAsLast: ['मागच्या वेळेसारखं', 'मागच्या वेळी इतकं', 'magchya veles sarkha'],
+        acceptSuggestion: ['तुम्ही सांगितलं ते', 'सगळं पाठवा', 'sagla pathva'],
+        price: ['किंमत', 'भाव', 'रेट', 'किती ला', 'kimmat', 'bhav', 'kitila'],
+        stockQ: ['स्टॉक आहे का', 'मिळेल का', 'आहे का', 'milel ka', 'aahe ka'],
+        total: ['एकूण', 'टोटल', 'ekun'],
+        delivery: ['डिलिव्हरी', 'कधी येईल', 'kadhi yeil'],
+        credit: ['उधारी', 'क्रेडिट', 'पेमेंट', 'udhari'],
+        whoAreYou: ['कोण बोलतंय', 'तुम्ही कोण', 'रोबोट', 'kon boltay'],
+        sizes: ['कोणते साइज', 'साइज', 'konte size'],
+        competitor: ['दुसरी कंपनी', 'स्कीम देतायत', 'ऑफर देतायत', 'dusri company'],
+        remove: ['काढून टाका', 'काढा', 'kadhun taka'],
+        cancelOrder: ['ऑर्डर रद्द', 'सगळं रद्द', 'order cancel kara'],
+        repeat: ['परत सांगा', 'कळलं नाही', 'parat sanga', 'kalala nahi'],
+        greeting: ['नमस्कार', 'नमस्ते', 'हॅलो', 'namaskar'],
+        howAreYou: ['कसे आहात', 'kase aahat'],
+        thanks: ['धन्यवाद', 'आभारी आहे', 'dhanyavad'],
+        otherwise: ['नाहीतर', 'nahitar'],
+      },
+      numbers: { 'एक': 1, 'दोन': 2, 'तीन': 3, 'चार': 4, 'पाच': 5, 'सहा': 6, 'सात': 7, 'आठ': 8, 'नऊ': 9, 'दहा': 10, 'बारा': 12, 'पंधरा': 15, 'वीस': 20, 'पंचवीस': 25, 'तीस': 30, 'चाळीस': 40, 'पन्नास': 50, 'शंभर': 100, 'डझन': 12,
+        don: 2, paach: 5, saha: 6, nau: 9, daha: 10, bara: 12, pandhra: 15, vees: 20, pannas: 50, shambhar: 100 },
+      units: { piece: ['पीस', 'नग', 'पाकीट', 'बाटली'], box: ['बॉक्स', 'खोका', 'डबा', 'पेटी'], dozen: ['डझन'], litre: ['लिटर'], ml: ['एमएल', 'मिली'], kg: ['किलो'], g: ['ग्रॅम', 'ग्राम'] },
+      brand: { 'पॅराशूट': 'Parachute', 'पॅराशुट': 'Parachute', 'सफोला': 'Saffola', 'लिव्हॉन': 'Livon', 'लिवॉन': 'Livon', 'निहार': 'Nihar', 'सेट वेट': 'Set Wet' },
+      line: { 'गोल्ड': 'gold', 'ॲक्टिव्ह': 'active', 'ओट्स': 'oats', 'मसाला': 'masala', 'मध': 'honey', 'सीरम': 'serum', 'जेल': 'gel', 'डिओ': 'deodorant', 'क्रीम': 'cream', 'पीनट बटर': 'peanut', 'जास्मिन': 'jasmine', 'मोगरा': 'jasmine', 'कोरफड': 'aloe' },
+      category: { 'खोबरेल तेल': 'coconut oil', 'खोबरेल': 'coconut oil', 'khobrel tel': 'coconut oil', 'खाद्य तेल': 'edible oil', 'स्वयंपाकाचं तेल': 'edible oil' },
+      small: ['लहान', 'छोटा', 'छोटी', 'lahan'], large: ['मोठा', 'मोठी', 'motha', 'mothi'],
+      joiners: ['आणि', 'aani'],
+      switchTo: { mr: ['marathit bola', 'marathit', 'मराठीत'], en: ['english madhe bola', 'englishmadhe'] },
+    },
+    item, join, rs, when,
+    say: {
+      greet: (p) => `नमस्कार! मी Marico ची AI ऑर्डर सहाय्यक बोलतेय. ${p.shop} शी बोलतेय ना?`,
+      greetAsk: (p) => `फक्त खात्री करायची होती, हे ${p.shop} आहे ना?`,
+      wrongPerson: () => `माफ करा, चुकीचा नंबर लागला असं दिसतंय. तुमचा दिवस चांगला जावो.`,
+      ownerAway: (p) => `काही हरकत नाही. मालकांशी बोलण्यासाठी मी ${p.when} परत फोन करेन. धन्यवाद.`,
+      pitch: (p) => `धन्यवाद! तुमचा नेहमीचा माल संपत आला असेल. ${join(p.items.map(item))} पाठवू का?`,
+      pitchAgain: (p) => `${join(p.items.map(item))} पाठवू का?`,
+      nothingDue: () => `धन्यवाद! आज काय ऑर्डर करायचं आहे?`,
+      askOrder: () => `कोणता माल आणि किती पीस हवे आहेत?`,
+      added: (p) => `लिहून घेतलं: ${join(p.items.map(item))}.`,
+      updated: (p) => `${p.name} आता ${p.qty} पीस केलं.`,
+      removed: (p) => `${p.name} काढलं.`,
+      cancelled: () => `ठीक आहे, ऑर्डर रिकामी केली.`,
+      askQty: (p) => `${p.name} किती पीस हवे?` + (p.usual ? ` तुम्ही साधारण ${p.usual} घेता.` : ''),
+      whichPack: (p) => `${p.family} ${join(p.sizes)} मध्ये येतं. कोणतं हवं?`,
+      whichProduct: (p) => `तुम्हाला कोणतं म्हणायचं आहे: ${join(p.names)}?`,
+      confirmPick: (p) => `लहान म्हणजे ${p.name}, बरोबर?`,
+      confirmPickLarge: (p) => `मोठं म्हणजे ${p.name}, बरोबर?`,
+      noSuchSize: (p) => `${p.family} त्या साइजमध्ये येत नाही. ते ${join(p.sizes)} मध्ये येतं. कोणतं हवं?`,
+      unknownProduct: () => `माफ करा, कोणतं प्रॉडक्ट? आमच्याकडे Parachute, Saffola, Livon, Set Wet आणि Nihar आहेत.`,
+      whichForQty: (p) => `${p.qty} पीस कोणत्या प्रॉडक्टचे?`,
+      boxUnits: (p) => `${p.name ? p.name + ' च्या ' : ''}एका बॉक्समध्ये किती असतात हे माझ्याकडे नाही, म्हणून ऑर्डर पीसमध्येच घेऊ शकते. किती पीस लिहू?`,
+      fraction: () => `मी पूर्ण पीसमध्येच घेऊ शकते. किती पीस?`,
+      vague: (p) => `नक्की किती पीस${p.name ? ' ' + p.name : ''}?` + (p.last ? ` मागच्या वेळी ${p.last} होते.` : ''),
+      overStock: (p) => `तुमच्या डिस्ट्रिब्युटरकडे सध्या ${p.name} चे फक्त ${p.available} पीस आहेत. ${p.available} लिहू का, आणि उरलेले ${p.short} नंतरसाठी नोंदवू का?`,
+      outOfStock: (p) => `${p.name} सध्या तुमच्या डिस्ट्रिब्युटरकडे स्टॉकमध्ये नाही.` + (p.alts && p.alts.length ? ` हवं तर त्याऐवजी ${join(p.alts)} देऊ शकते.` : ''),
+      altAskQty: (p) => `${p.name} किती पीस?`,
+      backorder: (p) => `${p.name} चे उरलेले ${p.short} पीस स्टॉक आल्यावर बघण्यासाठी नोंदवले.`,
+      anythingElse: () => `आणखी काही?`,
+      checkHeard: (p) => `माफ करा, नीट ऐकू आलं नाही. तुम्ही ${join(p.items.map(item))} म्हणालात का?`,
+      crossSell: (p) => `एक सूचना: तुमच्यासारख्या दुकानांत ${p.name} चांगलं विकलं जातं, एकाचे ${rs(p.price)}. ${p.qty} पीस टाकू का?`,
+      crossSellNo: () => `काही हरकत नाही.`,
+      readBack: (p) => `तुमची ऑर्डर परत सांगते: ${join(p.lines.map(item))}. एकूण ${rs(p.total)}, बिलिंग दराने. ऑर्डर पक्की करू का?`,
+      confirmAsk: () => `ऑर्डर पक्की करू का?`,
+      confirmed: () => `तुमची ऑर्डर झाली. डिस्ट्रिब्युटर नेहमीप्रमाणे डिलिव्हरी करतील. धन्यवाद, तुमचा दिवस चांगला जावो!`,
+      changeWhat: () => `नक्की, काय बदलायचं?`,
+      emptyOrder: () => `ऑर्डरमध्ये अजून काही नाही. काय हवं?`,
+      busy: (p) => `काही हरकत नाही, मी ${p.when} परत फोन करेन. धन्यवाद!`,
+      notInterested: () => `ठीक आहे, काही हरकत नाही. वेळ दिल्याबद्दल धन्यवाद!`,
+      stockedUp: () => `समजलं, सध्या स्टॉक आहे. पुढच्या वेळी बोलूया. धन्यवाद!`,
+      insight: () => `सांगितल्याबद्दल धन्यवाद, हे आमच्या सेल्स टीमपर्यंत पोहोचवते.`,
+      complaint: () => `याबद्दल माफ करा. मी तुमची तक्रार नोंदवली आहे, आमचे सेल्स ऑफिसर फोन करून ती सोडवतील.`,
+      human: (p) => `नक्की. आमच्या सेल्स ऑफिसरना ${p.when} तुम्हाला फोन करायला सांगितलं आहे.`,
+      dnc: () => `समजलं. या नंबरवर आता फोन येणार नाही. त्रासाबद्दल माफ करा.`,
+      discount: () => `या कॉलवर मी जास्तीचा डिस्काउंट देऊ शकत नाही, पण तुमची मागणी सेल्स ऑफिसरसाठी नोंदवली आहे.`,
+      discountCond: (p) => `डिस्काउंट देता येणार नाही, म्हणून तुम्ही सांगितल्याप्रमाणे ${p.qty} पीस लिहिते.`,
+      price: (p) => `${p.name} तुमच्यासाठी एकाचे ${rs(p.price)}` + (p.mrp ? `, MRP ${rs(p.mrp)}.` : '.'),
+      inStock: (p) => `हो, ${p.name} उपलब्ध आहे.`,
+      lowStock: (p) => `${p.name} आहे, पण डिस्ट्रिब्युटरकडे फक्त ${p.units} पीस उरले आहेत.`,
+      sizes: (p) => `${p.family} ${join(p.sizes)} मध्ये येतं.`,
+      total: (p) => (p.count ? `आतापर्यंत ${p.count} वस्तू, एकूण ${rs(p.total)}.` : `ऑर्डरमध्ये अजून काही नाही.`),
+      delivery: () => `या कॉलनंतर ऑर्डर थेट तुमच्या डिस्ट्रिब्युटरकडे जाते, ते त्यांच्या नेहमीच्या दिवशी डिलिव्हरी करतात.`,
+      credit: () => `पेमेंटच्या अटी डिस्ट्रिब्युटरसोबत आहेत तशाच राहतील. या कॉलवर मी त्या बदलू शकत नाही.`,
+      whoAmI: () => `मी Marico ची AI ऑर्डर सहाय्यक आहे, तुमची ऑर्डर घेण्यासाठी फोन केला आहे. हवं तर सेल्स ऑफिसरशी बोलणं करून देऊ शकते.`,
+      howAreYou: () => `मी बरी आहे, धन्यवाद!`,
+      thanks: () => `तुमचं स्वागत आहे!`,
+      offTopic: () => `माफ करा, या कॉलवर मी फक्त Marico ऑर्डरसाठी मदत करू शकते.`,
+      notUnderstood: () => `माफ करा, कळलं नाही. परत सांगाल का?`,
+      switched: () => `ठीक आहे, मी मराठीत बोलते.`,
+      goodbye: () => `धन्यवाद, तुमचा दिवस चांगला जावो!`,
+      filler: () => `एक मिनिट.`,
+    },
+  };
+});

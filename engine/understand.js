@@ -148,7 +148,8 @@
    * because Tamil/Telugu/Kannada/Malayalam add endings to words ("பாராசூட்டை" = "Parachute" + ending). */
   function wordEq(w, p, loose) {
     if (w === p) return true;
-    if (!isLatin(p) && p.length >= 2 && w.startsWith(p)) return true;
+    // Only for list words of 4+ letters, so a short word like Gujarati "ના" (no) cannot match "નાની" (small).
+    if (!isLatin(p) && p.length >= 4 && w.startsWith(p)) return true;
     return !!loose && p.length >= 5 && w.startsWith(p) && w.length - p.length <= 2; // "parachutes"
   }
   // Position where phrase (array of words) starts inside tokens, or -1.
@@ -235,7 +236,8 @@
       if (used[i]) continue;
       let n = null, len = 1;
       if (/^\d+(\.\d+)?$/.test(tokens[i])) n = parseFloat(tokens[i]);
-      else for (const [p, v] of L.numberOf) if (findPhrase(tokens.slice(i, i + p.length), p) === 0 && p.every((w, k) => tokens[i + k] === w || !isLatin(w))) { n = v; len = p.length; break; }
+      // Number words must match exactly (Tamil "ஒன்னும்" = "nothing" starts with "ஒன்னு" = "one").
+      else for (const [p, v] of L.numberOf) if (p.every((w, k) => tokens[i + k] === w)) { n = v; len = p.length; break; }
       if (n === null) continue;
       // "5 baje" / "5 pm" is a time, not a quantity: leave it to parseTime().
       if (TIME_AFTER.test(tokens[i + len] || '')) { take(i, len + 1); i += len; continue; }

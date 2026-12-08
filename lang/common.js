@@ -59,7 +59,7 @@
     stockQ: ['stock hai', 'stock me hai', 'stock mein hai', 'available hai', 'milega', 'mil jayega', 'is it available', 'in stock',
       'do you have', 'available', 'hai kya'],
     total: ['total', 'kitna hua', 'kul kitna', 'bill kitna', 'kitne ka hua', 'kitne ki hui', 'bill amount', 'order value', 'what is the total'],
-    delivery: ['delivery', 'kab aayega', 'kab aayegi', 'kab tak', 'kab milega', 'when will it come', 'when will it arrive', 'dispatch'],
+    delivery: ['delivery', 'delivered', 'deliver', 'kab aayega', 'kab aayegi', 'kab tak', 'kab milega', 'when will it come', 'when will it arrive', 'dispatch'],
     credit: ['credit', 'udhaar', 'udhar', 'payment', 'paise baad', 'pay later', 'baad mein paisa', 'due date'],
     whoAreYou: ['who is this', 'who are you', 'aap kaun', 'kaun bol', 'kaun ho', 'robot', 'bot', 'machine', 'computer', 'ai ho',
       'are you human', 'real person ho', 'insaan ho', 'recorded'],
@@ -103,7 +103,7 @@
   };
   // "do" (2) is also the Hindi verb "give" ("bhej do") and "saath" (60) also means "with";
   // these two only count as numbers when a unit or product word follows them.
-  const AMBIGUOUS_NUMBER_WORDS = new Set(['do', 'saath']);
+  const AMBIGUOUS_NUMBER_WORDS = new Set(['do', 'saath', 'दो', 'साठ']);
 
   // Units the retailer may say. Only pieces are ordered; boxes are NOT converted (no box size in the data, CS07).
   const UNITS = {

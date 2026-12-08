@@ -1,0 +1,133 @@
+/* lang/as.js — Assamese. Same shape as lang/en.js (see the notes there).
+ * Assamese uses the Bengali script plus the letters ৰ and ৱ, which is how engine/understand.js
+ * tells it apart. Romanised Assamese ("hoi", "pothai diyok") is listed too. */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else { root.GT = root.GT || {}; root.GT.lang = root.GT.lang || {}; root.GT.lang.as = factory(); }
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  const item = (l) => `${l.name} ${l.qty} পিচ`;
+  const join = (a) => (a.length <= 1 ? a.join('') : a.slice(0, -1).join(', ') + ' আৰু ' + a[a.length - 1]);
+  const rs = (n) => `${n} টকা`;
+  const when = (w) => {
+    let m = w.match(/^(\d\d:\d\d)-(\d\d:\d\d)$/);
+    if (m) return `${m[1]} ৰ পৰা ${m[2]} ৰ ভিতৰত`;
+    m = w.match(/^(today|tomorrow)(?: (.+))?$/);
+    if (!m) return w;
+    const day = m[1] === 'today' ? 'আজি' : 'কাইলৈ';
+    const part = { morning: 'পুৱা', afternoon: 'দুপৰীয়া', evening: 'সন্ধিয়া' }[m[2]];
+    if (!m[2]) return day;
+    return part ? `${day} ${part}` : `${day} ${m[2]} বজাৰ পিছত`;
+  };
+
+  return {
+    code: 'as', name: 'Assamese', native: 'অসমীয়া', locale: 'as-IN',
+    words: {
+      intents: {
+        yes: ['হয়', 'হয় হয়', 'হ', 'বাৰু', 'ঠিক আছে', 'পঠিয়াই দিয়ক', 'পঠিয়াওক', 'দিয়ক', 'কওক', 'কৈছোঁ', 'hoi', 'hoy', 'baru', 'thik ase', 'pothai diyok', 'diyok', 'kok'],
+        no: ['নহয়', 'নালাগে', 'নাই', 'nohoi', 'nalage', 'nai'],
+        done: ['ইমানেই', 'হ\'ল', 'আৰু একো নালাগে', 'imanei', 'aru eku nalage'],
+        busy: ['ব্যস্ত', 'পিছত ফোন কৰক', 'পিছত কল কৰক', 'সময় নাই', 'pisot phone korok', 'somoy nai'],
+        notInterested: ['একো নালাগে', 'অৰ্ডাৰ নালাগে', 'eku nalage', 'order nalage'],
+        stockedUp: ['ষ্টক আছে', 'মাল আছে', 'stock ase', 'maal ase'],
+        human: ['মানুহৰ লগত কথা', 'চেলছমেন', 'মেনেজাৰ', 'manuhor logot'],
+        dnc: ['ফোন নকৰিব', 'কল নকৰিব', 'আৰু ফোন নকৰিব', 'phone nokoribo', 'call nokoribo'],
+        complaint: ['অভিযোগ', 'কমপ্লেইন', 'ভুল', 'কম আহিছিল', 'কম আহিল', 'ভগা', 'লিক', 'বেয়া', 'kom ahisil', 'bhul'],
+        discount: ['ডিচকাউণ্ট', 'ৰেহাই', 'ৰেট কমাওক', 'rate komaok'],
+        wrongPerson: ['ভুল নম্বৰ', 'ৰং নম্বৰ', 'ইয়াত তেনে কোনো নাই', 'moi nohoi'],
+        ownerAway: ['মালিক নাই', 'বাহিৰলৈ গৈছে', 'malik nai'],
+        vague: ['অলপ বেছি', 'অলপ', 'olop besi', 'olop'],
+        sameAsLast: ['যোৱাবাৰৰ দৰে', 'jowa baror dore'],
+        acceptSuggestion: ['আপুনি যি ক\'লে', 'সকলো পঠিয়াই দিয়ক', 'xokolu pothai diyok'],
+        price: ['দাম', 'ৰেট', 'কিমান', 'এমআৰপি', 'daam', 'kiman'],
+        stockQ: ['ষ্টকত আছে নে', 'পোৱা যাব নে', 'আছে নে', 'pua jabo ne', 'ase ne'],
+        total: ['মুঠ', 'টোটেল', 'mut'],
+        delivery: ['ডেলিভাৰী', 'কেতিয়া আহিব', 'ketia ahibo'],
+        credit: ['ধাৰ', 'বাকী', 'ক্ৰেডিট', 'পেমেণ্ট', 'dhar'],
+        whoAreYou: ['কোনে কৈছে', 'আপুনি কোন', 'ৰবট', 'apuni kun'],
+        sizes: ['কোনটো চাইজ', 'চাইজ', 'kunto size'],
+        competitor: ['আন কোম্পানী', 'স্কিম দিছে', 'অফাৰ দিছে', 'aan company'],
+        remove: ['বাদ দিয়ক', 'আঁতৰাই দিয়ক', 'baad diyok'],
+        cancelOrder: ['অৰ্ডাৰ বাতিল', 'সকলো বাতিল'],
+        repeat: ['আকৌ কওক', 'বুজি নাপালোঁ', 'akou kok'],
+        greeting: ['নমস্কাৰ', 'হেল্লো', 'nomoskar'],
+        howAreYou: ['কেনে আছে', 'kene ase'],
+        thanks: ['ধন্যবাদ', 'dhonyobad'],
+        otherwise: ['নহ\'লে', 'নহলে', 'nohole'],
+      },
+      numbers: { 'এটা': 1, 'দুটা': 2, 'তিনিটা': 3, 'চাৰিটা': 4, 'পাঁচটা': 5, 'ছটা': 6, 'সাতটা': 7, 'আঠটা': 8, 'ন\'টা': 9, 'দহটা': 10, 'দুই': 2, 'তিনি': 3, 'চাৰি': 4, 'পাঁচ': 5, 'দহ': 10, 'বাৰ': 12, 'পোন্ধৰ': 15, 'বিশ': 20, 'পঁচিশ': 25, 'ত্ৰিশ': 30, 'চল্লিশ': 40, 'পঞ্চাশ': 50, 'এশ': 100, 'ডজন': 12,
+        eta: 1, duta: 2, tinita: 3, charita: 4, dohta: 10, ponchas: 50 },
+      units: { piece: ['পিচ', 'টা', 'পেকেট', 'বটল'], box: ['বাকচ', 'বক্স', 'পেটি'], dozen: ['ডজন'], litre: ['লিটাৰ'], ml: ['এমএল', 'মিলি'], kg: ['কেজি', 'কিলো'], g: ['গ্ৰাম'] },
+      brand: { 'পেৰাচুট': 'Parachute', 'পেৰাচুইট': 'Parachute', 'পাৰাচুট': 'Parachute', 'চাফোলা': 'Saffola', 'ছাফোলা': 'Saffola', 'লিভন': 'Livon', 'নিহাৰ': 'Nihar', 'চেট ৱেট': 'Set Wet' },
+      line: { 'গ\'ল্ড': 'gold', 'গোল্ড': 'gold', 'এক্টিভ': 'active', 'অ\'টছ': 'oats', 'ওটছ': 'oats', 'মছলা': 'masala', 'মৌ': 'honey', 'চিৰাম': 'serum', 'জেল': 'gel', 'ডিঅ\'': 'deodorant', 'ক্ৰীম': 'cream', 'পীনাট বাটাৰ': 'peanut', 'জেচমিন': 'jasmine', 'এলোভেৰা': 'aloe' },
+      category: { 'নাৰিকল তেল': 'coconut oil', 'narikol tel': 'coconut oil', 'ৰন্ধা তেল': 'edible oil', 'rondha tel': 'edible oil' },
+      small: ['সৰু', 'xoru', 'soru'], large: ['ডাঙৰ', 'dangor'],
+      joiners: ['আৰু', 'aru'],
+      switchTo: { as: ['axomiyat kok', 'অসমীয়াত'], en: ['englishot kok', 'englishot'] },
+    },
+    item, join, rs, when,
+    say: {
+      greet: (p) => `নমস্কাৰ! মই Marico ৰ AI অৰ্ডাৰ সহায়ক কৈছোঁ। মই ${p.shop} ৰ সৈতে কথা পাতিছোঁ নেকি?`,
+      greetAsk: (p) => `এবাৰ নিশ্চিত হ'ব বিচাৰিছোঁ, এইটো ${p.shop} নেকি?`,
+      wrongPerson: () => `ক্ষমা কৰিব, ভুল নম্বৰত ফোন কৰিলোঁ যেন লাগিছে। আপোনাৰ দিনটো ভাল হওক।`,
+      ownerAway: (p) => `একো অসুবিধা নাই। মালিকৰ সৈতে কথা পাতিবলৈ ${p.when} আকৌ ফোন কৰিম। ধন্যবাদ।`,
+      pitch: (p) => `ধন্যবাদ! আপোনাৰ নিয়মীয়া মাল শেষ হ'বৰ হ'ল চাগে। ${join(p.items.map(item))} পঠিয়াই দিওঁ নেকি?`,
+      pitchAgain: (p) => `${join(p.items.map(item))} পঠিয়াই দিওঁ নেকি?`,
+      nothingDue: () => `ধন্যবাদ! আজি কি অৰ্ডাৰ কৰিব?`,
+      askOrder: () => `কোনটো মাল আৰু কিমান পিচ লাগে?`,
+      added: (p) => `লিখি ল'লোঁ: ${join(p.items.map(item))}।`,
+      updated: (p) => `${p.name} এতিয়া ${p.qty} পিচ কৰি দিলোঁ।`,
+      removed: (p) => `${p.name} বাদ দিলোঁ।`,
+      cancelled: () => `ঠিক আছে, অৰ্ডাৰ খালী কৰি দিলোঁ।`,
+      askQty: (p) => `${p.name} কিমান পিচ লাগে?` + (p.usual ? ` আপুনি সাধাৰণতে ${p.usual} লয়।` : ''),
+      whichPack: (p) => `${p.family} ${join(p.sizes)} চাইজত আহে। কোনটো লাগে?`,
+      whichProduct: (p) => `আপুনি কোনটো কৈছে: ${join(p.names)}?`,
+      confirmPick: (p) => `সৰুটো মানে ${p.name}, নহয় জানো?`,
+      confirmPickLarge: (p) => `ডাঙৰটো মানে ${p.name}, নহয় জানো?`,
+      noSuchSize: (p) => `${p.family} সেই চাইজত নাহে। ই ${join(p.sizes)} চাইজত আহে। কোনটো লাগে?`,
+      unknownProduct: () => `ক্ষমা কৰিব, কোনটো প্ৰডাক্ট? আমাৰ ওচৰত Parachute, Saffola, Livon, Set Wet আৰু Nihar আছে।`,
+      whichForQty: (p) => `${p.qty} পিচ কোনটো প্ৰডাক্টৰ?`,
+      boxUnits: (p) => `${p.name ? p.name + ' ৰ ' : ''}এটা বাকচত কিমান থাকে সেই তথ্য মোৰ ওচৰত নাই, সেয়ে অৰ্ডাৰ পিচতহে ল'ব পাৰিম। কিমান পিচ লিখিম?`,
+      fraction: () => `মই কেৱল গোটা পিচতহে ল'ব পাৰিম। কিমান পিচ?`,
+      vague: (p) => `ঠিক কিমান পিচ${p.name ? ' ' + p.name : ''}?` + (p.last ? ` যোৱাবাৰ ${p.last} আছিল।` : ''),
+      overStock: (p) => `আপোনাৰ ডিষ্ট্ৰিবিউটৰৰ ওচৰত এতিয়া ${p.name} মাত্ৰ ${p.available} পিচ আছে। ${p.available} লিখিম নেকি, আৰু বাকী ${p.short} পিছৰ বাবে টুকি ৰাখিম নেকি?`,
+      outOfStock: (p) => `${p.name} এতিয়া আপোনাৰ ডিষ্ট্ৰিবিউটৰৰ ওচৰত ষ্টকত নাই।` + (p.alts && p.alts.length ? ` বিচাৰিলে ইয়াৰ সলনি ${join(p.alts)} দিব পাৰোঁ।` : ''),
+      altAskQty: (p) => `${p.name} কিমান পিচ?`,
+      backorder: (p) => `${p.name} বাকী ${p.short} পিচ, ষ্টক আহিলে চাবলৈ টুকি ৰাখিলোঁ।`,
+      anythingElse: () => `আৰু কিবা?`,
+      checkHeard: (p) => `ক্ষমা কৰিব, ভালদৰে শুনা নাপালোঁ। আপুনি ${join(p.items.map(item))} ক'লে নেকি?`,
+      crossSell: (p) => `এটা পৰামৰ্শ: আপোনাৰ দৰে দোকানত ${p.name} ভাল বিক্ৰী হয়, এটাৰ দাম ${rs(p.price)}। ${p.qty} পিচ যোগ কৰিম নেকি?`,
+      crossSellNo: () => `একো অসুবিধা নাই।`,
+      readBack: (p) => `আপোনাৰ অৰ্ডাৰ আকৌ কৈছোঁ: ${join(p.lines.map(item))}। মুঠ ${rs(p.total)}, বিলিং দামত। অৰ্ডাৰ পকা কৰিম নেকি?`,
+      confirmAsk: () => `অৰ্ডাৰ পকা কৰিম নেকি?`,
+      confirmed: () => `আপোনাৰ অৰ্ডাৰ হৈ গ'ল। ডিষ্ট্ৰিবিউটৰে সদায়ৰ দৰে ডেলিভাৰী দিব। ধন্যবাদ, আপোনাৰ দিনটো ভাল হওক!`,
+      changeWhat: () => `নিশ্চয়, কি সলনি কৰিব লাগে?`,
+      emptyOrder: () => `অৰ্ডাৰত এতিয়াও একো নাই। কি লাগে?`,
+      busy: (p) => `একো অসুবিধা নাই, ${p.when} আকৌ ফোন কৰিম। ধন্যবাদ!`,
+      notInterested: () => `ঠিক আছে, একো অসুবিধা নাই। সময় দিয়াৰ বাবে ধন্যবাদ!`,
+      stockedUp: () => `বুজিলোঁ, এতিয়া ষ্টক আছে। অহাবাৰ কথা পাতিম। ধন্যবাদ!`,
+      insight: () => `জনোৱাৰ বাবে ধন্যবাদ, এইটো আমাৰ চেলছ দলক জনাই দিম।`,
+      complaint: () => `ইয়াৰ বাবে দুঃখিত। আপোনাৰ অভিযোগ লিপিবদ্ধ কৰিলোঁ, আমাৰ চেলছ বিষয়াই ফোন কৰি সমাধান কৰিব।`,
+      human: (p) => `নিশ্চয়। আমাৰ চেলছ বিষয়াক ${p.when} আপোনাক ফোন কৰিবলৈ কৈছোঁ।`,
+      dnc: () => `বুজিলোঁ। এই নম্বৰলৈ আৰু ফোন নাহিব। অসুবিধাৰ বাবে ক্ষমা কৰিব।`,
+      discount: () => `এই কলত মই অতিৰিক্ত ডিচকাউণ্ট দিব নোৱাৰোঁ, কিন্তু আপোনাৰ অনুৰোধ চেলছ বিষয়াৰ বাবে টুকি ৰাখিলোঁ।`,
+      discountCond: (p) => `ডিচকাউণ্ট দিব নোৱাৰি, সেয়ে আপুনি কোৱাৰ দৰে ${p.qty} পিচ লিখিছোঁ।`,
+      price: (p) => `${p.name} আপোনাৰ বাবে এটাৰ দাম ${rs(p.price)}` + (p.mrp ? `, MRP ${rs(p.mrp)}।` : '।'),
+      inStock: (p) => `হয়, ${p.name} পোৱা যাব।`,
+      lowStock: (p) => `${p.name} আছে, কিন্তু ডিষ্ট্ৰিবিউটৰৰ ওচৰত মাত্ৰ ${p.units} পিচ বাকী আছে।`,
+      sizes: (p) => `${p.family} ${join(p.sizes)} চাইজত আহে।`,
+      total: (p) => (p.count ? `এতিয়ালৈকে ${p.count}টা বস্তু, মুঠ ${rs(p.total)}।` : `অৰ্ডাৰত এতিয়াও একো নাই।`),
+      delivery: () => `এই কলৰ পিছতে অৰ্ডাৰ আপোনাৰ ডিষ্ট্ৰিবিউটৰলৈ যায়, তেওঁ নিয়মীয়া দিনত ডেলিভাৰী দিয়ে।`,
+      credit: () => `পেমেণ্টৰ চৰ্তসমূহ ডিষ্ট্ৰিবিউটৰৰ সৈতে যেনে আছে তেনেকৈয়ে থাকিব। এই কলত মই সেয়া সলনি কৰিব নোৱাৰোঁ।`,
+      whoAmI: () => `মই Marico ৰ AI অৰ্ডাৰ সহায়ক, আপোনাৰ অৰ্ডাৰ ল'বলৈ ফোন কৰিছোঁ। বিচাৰিলে চেলছ বিষয়াৰ সৈতে কথা পাতিবলৈ ব্যৱস্থা কৰি দিম।`,
+      howAreYou: () => `মই ভালে আছোঁ, ধন্যবাদ!`,
+      thanks: () => `আদৰণি জনালোঁ!`,
+      offTopic: () => `ক্ষমা কৰিব, এই কলত মই কেৱল Marico অৰ্ডাৰত সহায় কৰিব পাৰিম।`,
+      notUnderstood: () => `ক্ষমা কৰিব, বুজি নাপালোঁ। আকৌ এবাৰ ক'ব নেকি?`,
+      switched: () => `ঠিক আছে, মই অসমীয়াত কথা পাতিছোঁ।`,
+      goodbye: () => `ধন্যবাদ, আপোনাৰ দিনটো ভাল হওক!`,
+      filler: () => `এক মিনিট ৰখক।`,
+    },
+  };
+});
