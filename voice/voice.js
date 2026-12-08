@@ -7,8 +7,11 @@
  *   GT.Voice.canListen()           -> is there any way to hear the user in this browser?
  *
  * Speaking, in order of preference:
- *   1. the browser's own voice for that language (free, instant; Chrome has most Indian languages)
- *   2. Sarvam's Indian voices through our Worker (for languages the browser has no voice for, e.g. Odia)
+ *   1. Sarvam's Indian voice through our Worker, when the Worker is set up (sounds human)
+ *   2. the browser's own voice for that language (free, instant), a FEMALE voice when there is one
+ *      (the agent speaks as a woman: "bol rahi hoon"), slightly slower than normal
+ * Before the browser speaks, voice/speech_text.js rewrites the line for the voice: brand names in the
+ * language's own script, no punctuation read out, one sentence at a time.
  *   3. a voice of a language with the same script: Marathi -> Hindi voice (both Devanagari),
  *      Assamese -> Bengali voice (the Assamese letter ৰ is swapped for র so it can be read)
  *   4. nothing — the line is still on screen, the call goes on
@@ -50,17 +53,33 @@
     return voicesReady.then(() => synth.getVoices());
   }
 
-  // Best browser voice for 'ta-IN': exact match first, then any voice of that language ('ta-…').
+  // Voice names that are female / male on Mac, Windows (Edge), Chrome and Android.
+  const FEMALE = /lekha|veena|isha|kalpana|swara|neerja|heera|aditi|raveena|piya|vani|geeta|soumya|sangeeta|shruti|pallavi|ananya|kavya|tanishaa|female|google/i;
+  const MALE = /rishi|hemant|prabhat|ravi|madhur|valluvar|mohan|gagan|pradeep|bashkar|sameer|aarav|kunal|male\b/i;
+
+  // Best browser voice for 'ta-IN': same language first, then female, then "natural"/online
+  // quality voices. Returns null when the browser has no voice for that language.
   async function browserVoice(locale) {
     const all = await voices();
     const norm = (l) => (l || '').replace('_', '-').toLowerCase();
     const want = norm(locale), lang = want.split('-')[0];
-    return all.find((v) => norm(v.lang) === want) || all.find((v) => norm(v.lang).split('-')[0] === lang) || null;
+    let best = null, bestScore = -1;
+    for (const v of all) {
+      const l = norm(v.lang);
+      if (l.split('-')[0] !== lang) continue;
+      let score = l === want ? 20 : 10;
+      if (FEMALE.test(v.name) && !/\bmale\b/i.test(v.name)) score += 10;
+      if (MALE.test(v.name)) score -= 10;
+      if (/natural|neural|online|enhanced|premium/i.test(v.name)) score += 4;
+      if (score > bestScore) { best = v; bestScore = score; }
+    }
+    return best;
   }
 
-  // Long lines are spoken sentence by sentence: Chrome silently stops very long utterances.
-  function sentences(text) {
-    return text.match(/[^.?!।॥]+[.?!।॥]?/g)?.map((s) => s.trim()).filter(Boolean) || [text];
+  // Line -> sentences ready for the voice (see voice/speech_text.js). Spoken one at a time:
+  // that gives a natural pause, and Chrome silently stops very long utterances.
+  function sentences(text, locale) {
+    return GT.SpeechText ? GT.SpeechText.forVoice(text, locale) : [text];
   }
 
   // Speak one sentence with a browser voice. Resolves on end, on error, or after a time limit
@@ -71,7 +90,7 @@
         const u = new SpeechSynthesisUtterance(text);
         u.voice = voice;
         u.lang = voice.lang;
-        u.rate = 1;
+        u.rate = 0.95;            // a little slower: calmer, easier to follow on a busy shop floor
         u.onend = u.onerror = () => res(true);
         synth.speak(u);
       }),
@@ -101,25 +120,41 @@
     }
   }
 
+  // Is Sarvam's voice available? Asked once from the Worker's /health (4 s limit).
+  let sarvamReady = null;
+  function sarvamOn() {
+    if (!worker()) return Promise.resolve(false);
+    if (!sarvamReady) {
+      sarvamReady = Promise.race([fetch(worker() + '/health').then((r) => r.json()).then((j) => !!j.tts), timeout(4000, false)])
+        .catch(() => false);
+    }
+    return sarvamReady;
+  }
+
   let speakId = 0;   // a newer speak() call cancels an older one still running
   async function speak(text, locale) {
     stop();
     const id = ++speakId;
     if (!text) return { spoken: false };
 
+    // 1. Sarvam (human-sounding Indian voice) when the Worker has it; Sarvam reads punctuation
+    //    as pauses, so it gets the line as it is.
+    if ((await sarvamOn()) && id === speakId && (await sayWithWorker(text, locale))) return { spoken: true, by: 'sarvam' };
+    if (id !== speakId) return { spoken: false };
+    // 2. The browser's own voice for the language.
     const v = synth && (await browserVoice(locale));
     if (v) {
-      for (const s of sentences(text)) {
+      for (const s of sentences(text, locale)) {
         if (id !== speakId) break;          // stopped or replaced
         await sayWithBrowser(s, v);
       }
       return { spoken: true, by: 'browser' };
     }
-    if (await sayWithWorker(text, locale)) return { spoken: true, by: 'sarvam' };
+    // 3. A voice of a language with the same script (Marathi -> Hindi, Assamese -> Bengali).
     const fb = SPEAK_FALLBACK[locale];
     const fv = fb && synth && (await browserVoice(fb.locale));
     if (fv) {
-      for (const s of sentences(fb.fix(text))) { if (id !== speakId) break; await sayWithBrowser(s, fv); }
+      for (const s of sentences(fb.fix(text), fb.locale)) { if (id !== speakId) break; await sayWithBrowser(s, fv); }
       return { spoken: true, by: 'browser-' + fb.locale.slice(0, 2) };
     }
     return { spoken: false, reason: 'no voice for ' + locale };
@@ -134,8 +169,9 @@
 
   // Which way this page will speak a language: shown on screen so testers know what to expect.
   async function voiceFor(locale) {
-    if (await browserVoice(locale)) return 'browser';
-    if (worker()) return 'sarvam';
+    if (await sarvamOn()) return 'sarvam';
+    const v = await browserVoice(locale);
+    if (v) return 'browser (' + v.name + ')';
     const fb = SPEAK_FALLBACK[locale];
     if (fb && (await browserVoice(fb.locale))) return 'browser-' + fb.locale.slice(0, 2);
     return 'none';
