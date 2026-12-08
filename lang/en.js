@@ -57,6 +57,7 @@
       // --- building the order ---
       // Several ways to say the common lines, so the agent does not sound like a recording.
       added: (p) => [`Noted, ${join(p.items.map(item))}.`, `Done, ${join(p.items.map(item))} added.`, `Okay, ${join(p.items.map(item))}.`],
+      addedMany: (p) => `Done, all ${p.count} products are added. Your order so far comes to ${rs(p.total)}.`,
       updated: (p) => `Changed ${p.name} to ${p.qty} pieces.`,
       removed: (p) => `Removed ${p.name}.`,
       cancelled: () => `Okay, I have cleared the order.`,

@@ -307,6 +307,21 @@
       const sizes = ms.filter((x) => x.type === 'size');
       const boxWord = ms.some((x) => x.type === 'unitOnly');
 
+      // "Parachute 500 ml 12 AUR 200 ml 8": a size with no product, right after a product in the same
+      // sentence, is another pack of that product (as people say it), with its own quantity.
+      const prev = out.items[out.items.length - 1];
+      if (!prods.length && sizes.length === 1 && prev && ctx.catalog) {
+        const q = Object.assign({}, prev.q, { size: { base: sizes[0].base, kind: sizes[0].kind } });
+        delete q.large; delete q.small;
+        const matches = ctx.catalog.match(q);
+        if (Array.isArray(matches) && matches.length === 1) {
+          const n = qtys[0];
+          let qty = n ? n.n : null, unit = n ? (n.unit || 'piece') : null;
+          if (unit === 'dozen' && qty !== null) { qty = qty * 12; unit = 'piece'; }
+          out.items.push({ q, qty, unit, matches, converted: null, text: segTokens.join(' ') });
+          continue;
+        }
+      }
       if (!prods.length) {
         // No product: a size alone ("500 ml") answers "which size?"; a number alone answers "how many?"
         if (sizes.length && !out.sizeOnly) out.sizeOnly = { base: sizes[0].base, kind: sizes[0].kind };

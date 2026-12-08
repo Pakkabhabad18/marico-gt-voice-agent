@@ -283,14 +283,14 @@
     out = out.trim().replace(/^["“']|["”']$/g, '');
     if (out.length < orig.length * 0.4 || out.length > orig.length * 1.8 + 40) return 'length';
     if (numbersIn(out) !== numbersIn(orig)) return 'numbers changed';            // prices, quantities, totals
-    for (const p of call.cat.products) {                                          // every product named stays named
-      const label = call.cat.label(p.SKU_ID);
-      if (orig.includes(label) !== out.includes(label)) return 'product names changed';
-    }
+    // every product named stays named (the full label, or the short spoken name "Parachute 500 ml")
+    const names = call.cat.products.flatMap((p) => [call.cat.label(p.SKU_ID), call.cat.spoken(p.SKU_ID).short]);
+    for (const n of names) if (orig.includes(n) !== out.includes(n)) return 'product names changed';
     if (/\?\s*$/.test(orig) && !/[?？]\s*$/.test(out)) return 'question lost';    // the shopkeeper must know they are asked
     // Script check on the words that should be in the call language: product names and the English
     // shop words people mix in ("order", "piece", "stock") are left out before counting.
-    const own = (t) => call.cat.products.reduce((x, p) => x.split(call.cat.label(p.SKU_ID)).join(' '), t).replace(SHOP_WORDS, ' ');
+    const own = (t) => names.reduce((x, n) => x.split(n).join(' '), t)
+      .replace(/\d+\s*(ml|g|kg|litre)\b/gi, ' ').replace(SHOP_WORDS, ' ');
     if (call.lang !== 'en' && scriptShare(own(out), call.lang) < 0.6) return 'wrong script';
     const NEW_PROMISE = /discount|free|offer|scheme|guarantee|छूट|मुफ्त|फ्री/i;
     if (NEW_PROMISE.test(out) && !NEW_PROMISE.test(orig)) return 'new promise';

@@ -79,6 +79,7 @@
       nothingDue: () => `धन्यवाद! आज आपको क्या भेजना है?`,
       askOrder: () => `कौन सा सामान और कितने पीस चाहिए?`,
       added: (p) => [`लिख लिया, ${join(p.items.map(item))}।`, `ठीक है, ${join(p.items.map(item))} डाल दिए।`, `जी, ${join(p.items.map(item))}।`],
+      addedMany: (p) => `ठीक है, सारे ${p.count} प्रोडक्ट डाल दिए। अभी तक का ऑर्डर ${rs(p.total)} का है।`,
       updated: (p) => `${p.name} अब ${p.qty} पीस कर दिया।`,
       removed: (p) => `${p.name} हटा दिया।`,
       cancelled: () => `ठीक है, ऑर्डर खाली कर दिया।`,

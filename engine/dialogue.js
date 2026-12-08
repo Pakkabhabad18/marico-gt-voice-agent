@@ -45,6 +45,7 @@
       this.queue = [];              // more products from the same sentence, handled after the current question
       this.crossSellDone = false;   // one cross-sell per call, never repeated
       this.remindDone = false;      // one "last time you also took X" reminder per call
+      this.closing = false;         // the shopkeeper said "that's all": after open questions, close (no "anything else?")
       this.parked = [];             // product questions left open while the shopkeeper talked about something else
       this.ended = false;
       this.transcript = [];         // [{who, text, en, lang}]
@@ -62,18 +63,42 @@
       const P = this.pack(code), E = this.packs.en;
       return this.parts.map(([k, p], i) => {
         if (k === '__free') return code === 'en' && p.en ? p.en : p.text;
+        // A long list just added ("same as last time" = 8 products) is not read out one by one:
+        // the count and the running total; every line is still read back before the order is placed.
+        if (k === 'added' && p.items && p.items.length > 3) { k = 'addedMany'; p = { count: p.items.length, total: this.tools.total() }; }
         const out = (P.say[k] || E.say[k])(this._localise(p, code));
         // A line can have a few ways of saying it (so the agent does not sound like a recording).
         // The choice depends on the turn number, so the call language and the English meaning match.
         return Array.isArray(out) ? out[(this.transcript.length + i) % out.length] : out;
       }).join(' ');
     }
-    // Product names stay as on the pack ("Parachute Coconut Oil 500 ml"); only the call language changes.
+    // Product names are said the short way ("Parachute 500 ml", not "Parachute Coconut Oil 500 ml"),
+    // and in a list, packs of the same product are said together: "Parachute 500 ml 12 pieces and
+    // 200 ml 8 pieces" (not in English, where "8 200 ml" would read badly). Only the call language changes.
     // A callback time is kept raw ("today 17:00", "15:00-17:00") and each language file words it.
     _localise(p, code) {
-      if (!p.whenRaw) return p;
-      const P = this.pack(code);
-      return Object.assign({}, p, { when: (P.when || this.packs.en.when)(p.whenRaw) });
+      const q = Object.assign({}, p);
+      const short = (n) => { const s = typeof n === 'string' && this.cat.spokenByLabel(n); return s ? s.short : n; };
+      if (q.name) q.name = short(q.name);
+      if (Array.isArray(q.names)) q.names = q.names.map(short);
+      for (const key of ['items', 'lines', 'alts']) {
+        if (!Array.isArray(q[key]) || !q[key].length || typeof q[key][0] !== 'object') continue;
+        const list = q[key].map((x) => Object.assign({}, x, { _s: this.cat.spokenByLabel(x.name) }));
+        if (code !== 'en' && key !== 'alts') {
+          // keep packs of one product next to each other, in the order they first appear
+          const order = [];
+          list.forEach((x) => { const k = x._s ? x._s.prefix : x.name; if (!order.includes(k)) order.push(k); });
+          const rank = (x) => order.indexOf(x._s ? x._s.prefix : x.name);
+          list.sort((a, b) => rank(a) - rank(b));
+          list.forEach((x, i) => {
+            const prev = list[i - 1];
+            x.name = x._s && prev && prev._s && prev._s.prefix === x._s.prefix ? x._s.size : short(x.name);
+          });
+        } else list.forEach((x) => { x.name = short(x.name); });
+        q[key] = list.map((x) => { delete x._s; return x; });
+      }
+      if (p.whenRaw) q.when = (this.pack(code).when || this.packs.en.when)(p.whenRaw);
+      return q;
     }
 
     _finish(extra) {
@@ -338,6 +363,7 @@
       // 7. Products mentioned in this sentence. Products still waiting from an earlier sentence
       // ("10 Parachute and 2 dozen Livon" while we asked the Parachute size) stay in the queue.
       if (p.items.length) {
+        if (!I.has('done')) this.closing = false;           // more products: they are not done after all
         this.queue = p.items.concat(this.queue);
         return this._drainQueue(I);
       }
@@ -362,6 +388,10 @@
       }
 
       // 11. "That's all" / "no" to "anything else?" -> one cross-sell, then read back.
+      // A product question still open ("only 11 in stock, write 11?") is asked once more before
+      // closing, never dropped: "bas itna hi" must not end a call with the order lost.
+      if (I.has('done') && this.pending && CLARIFY.includes(this.pending.type) && !this.pending.reasked) { this.parked.push(this.pending); this.pending = null; }
+      if (I.has('done')) this.closing = true;
       if (I.has('done') || (I.has('no') && ['anythingElse', 'order', 'pitch'].includes(pend))) return this._wrapUp(pend === 'pitch' && !T.state.cart.length);
 
       // 12. Questions.
@@ -519,6 +549,7 @@
     _afterAdd() {
       if (this.queue.length) return this._drainQueue(new Set());
       if (this._resumeParked()) return;
+      if (this.closing) return this._wrapUp(false);
       this._ask({ type: 'anythingElse' }, 'anythingElse');
     }
 

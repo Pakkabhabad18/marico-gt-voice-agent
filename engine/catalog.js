@@ -56,6 +56,26 @@
     // The name the agent says out loud, e.g. "Parachute Coconut Oil 500 ml" (never the SKU code).
     label(sku) { const p = this.product(sku); return p ? p.Product_Name + ' ' + p.Pack_Size : sku; }
 
+    // The short name said in a conversation, as a salesperson would: "Parachute 500 ml",
+    // "Nihar Naturals 200 ml" (the plain coconut oil is what the brand name means on its own).
+    // Every short name is still unique; the order panel keeps the full label.
+    // Returns { short, prefix, size }: prefix is the name without the pack ("Parachute"), used to
+    // say several packs of one product together ("Parachute 500 ml 12 and 200 ml 8").
+    spoken(sku) {
+      const p = this.product(sku);
+      if (!p) return null;
+      const prefix = p.Product_Name.replace(/ Coconut Oil$/, '');
+      return { short: prefix + ' ' + p.Pack_Size, prefix, size: p.Pack_Size };
+    }
+    // Full label -> spoken form, for names already written into a line's parameters.
+    spokenByLabel(label) {
+      if (!this._spoken) {
+        this._spoken = new Map();
+        for (const p of this.products) this._spoken.set(this.label(p.SKU_ID), this.spoken(p.SKU_ID));
+      }
+      return this._spoken.get(label) || null;
+    }
+
     // Stock of one product at the retailer's distributor. A product the distributor does not list counts as 0.
     stockFor(distributorId, sku) {
       const row = this.stock.get(distributorId + '|' + sku);
