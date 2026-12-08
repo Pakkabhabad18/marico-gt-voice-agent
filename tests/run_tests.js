@@ -50,7 +50,7 @@ function call(rid, lines, opts) {
     if (l === 'CLOSE') {
       for (let i = 0; i < 6 && !c.ended; i++) {
         const p = c.pending && c.pending.type;
-        const say = p === 'crossSell' ? 'no' : p === 'confirm' ? 'yes' : p === 'anythingElse' || p === 'order' ? 'thats all' : null;
+        const say = p === 'crossSell' || p === 'remind' ? 'no' : p === 'confirm' || p === 'bigQty' ? 'yes' : p === 'anythingElse' || p === 'order' ? 'thats all' : null;
         if (!say) break;
         turns.push(c.respond(say));
       }
@@ -221,7 +221,9 @@ section('5. Each language in its own script');
     const [yes, order, no, confirm, busy] = S[lang];
     const c = new Conversation({ catalog: cat, planner, retailerId: sample[lang], common, packs });
     const turns = [c.start(), c.respond(yes), c.respond(order)];
-    if (turns[2].pending === 'crossSell') turns.push(c.respond(no));   // a cross-sell comes only if one fits the shop
+    // Before the read-back the agent may remind about a usual product and offer one cross-sell
+    // (only if the shop's history supports them): the shopkeeper says no to those in their language.
+    for (let i = 0; i < 3 && ['remind', 'crossSell'].includes(c.pending && c.pending.type); i++) turns.push(c.respond(no));
     turns.push(c.respond(confirm));
     const s = c.summary();
     const ok = s.outcome === 'order_placed' && s.order.lines.some((l) => l.sku === 'P001' && l.qty === 10) && turns.every((x) => x.lang === lang);
@@ -259,7 +261,103 @@ section('6. LLM-mode guards (made-up AI answers, no AI called)');
   check('a short, safe reply in the call script is kept with its English meaning', o.freeAnswer && o.freeAnswer.en === 'The weather is nice today.');
   o = tp({ intents: ['flyToMoon', 'yes'], items: [{ sku: 'P999', product: 'xyz' }], bareQty: -3, switchTo: 'fr' }, 'haan');
   check('unknown intents, codes, bad numbers and languages are ignored', !o.parsed.intents.has('flyToMoon') && o.parsed.items.length === 0 && o.parsed.bareQty === null && !o.parsed.switchTo);
+  {
+    // "bada dabba": the rules read "the big one of these"; the AI picking another pack must not skip that question
+    const text = 'naariyal tel wala bada dabba 6 piece';
+    const rules = parse(text).items.find((x) => x.matches && !Array.isArray(x.matches));
+    const other = rules && rules.matches.list.find((m) => m.SKU_ID !== rules.matches.pick.SKU_ID);
+    o = other && tp({ intents: [], items: [{ sku: other.SKU_ID, product: 'naariyal tel wala bada dabba', qty: 6 }] }, text);
+    check('a size word ("bada dabba") keeps the rules\' "big one?" question when the AI picks another pack',
+      o && o.parsed.items[0] && !Array.isArray(o.parsed.items[0].matches) && o.parsed.items[0].qty === 6);
+  }
+  {
+    // live AI run: "chalo theek hai, baaki aap dekh lo, itna hi" read as "accept your suggestion" while
+    // "the big one = 1 litre?" was open, after the opening offer was refused -> must not bring the offer back
+    const d = new Conversation({ catalog: cat, planner, retailerId: 'R027', common, packs });
+    d.start(); d.respond('haan'); d.respond('nahi wo sab nahi, naariyal tel wala bada dabba 6 piece');
+    const q = LLM.toParsed({ intents: ['yes', 'acceptSuggestion', 'done'], items: [] }, 'chalo theek hai, baaki aap dekh lo, itna hi', d);
+    d.respond('chalo theek hai, baaki aap dekh lo, itna hi', { parsed: q.parsed });
+    const got = d.tools.state.cart.map((l) => l.sku + 'x' + l.qty).join(' ');
+    check('AI "accept suggestion" during a size question = yes to it; the refused offer stays out', got === 'P003x6', got);
+  }
+  check('the AI is told never to call the shopkeeper by a name', /Do not call the shopkeeper by any name/.test(LLM.buildTalkPrompt('Hello', 'Hello', 'haan', c).system));
   check('model JSON is found even inside extra text', JSON.stringify(LLM.readJSON('Sure! ```json\n{"intents":["yes"]}\n```')) === '{"intents":["yes"]}');
+}
+
+// =============================================================================================
+section('7. Sales behaviour (talks like a salesperson, from the shop\'s own history)');
+{
+  const cart = (c) => Object.fromEntries(c.tools.state.cart.map((l) => [l.sku, l.qty]));
+  // Opening offer = the last order of the most overdue products, with how long ago.
+  let r = call('R063', ['haan']);
+  const pl = planner.plan('R063');
+  check('opening repeats the last order, with how many days ago', r.c.pending.type === 'pitch' &&
+    r.c.pending.items.every((i, k) => i.qty === pl.pitch[k].repeatQty) && r.last.en.includes(`about ${Math.min(...pl.pitch.map((l) => l.daysSince))} days ago`), r.last.en);
+  // "What should I take?" -> what is due from their history; "yes" adds it.
+  r = call('R063', ['haan', 'Saffola Gold 5 litre 12 bhej do', 'aur kya lena chahiye mujhe?', 'haan']);
+  check('"what should I take?" -> due products from history, "yes" adds them', r.turns[3].en.startsWith('Going by your past orders') && Object.keys(cart(r.c)).length > 1, r.said);
+  // "What did I buy last time?"
+  r = call('R063', ['haan', 'pichli baar maine kya liya tha?']);
+  check('"what did I buy last time?" -> the last order, then "same again?"', /Your last order, about \d+ days ago/.test(r.last.en) && r.c.pending.type === 'pitch', r.last.en);
+  // "What else do you have?" -> brands + one product picked for the shop, with margin and peer share
+  r = call('R013', ['haan', 'aur kya hai aapke paas?']);
+  check('"what else do you have?" -> brands + one product for this shop with margin', r.last.en.includes('We have Parachute') && /% of shops like yours/.test(r.last.en) && r.c.pending.type === 'crossSell', r.last.en);
+  // Price answers include the shopkeeper's margin.
+  r = call('R063', ['haan', 'Parachute 500 ml ka rate kya hai?']);
+  check('price answer gives billing price, MRP and margin per piece', /176 rupees.*MRP 220 rupees.*earn 44 rupees/.test(r.last.en), r.last.en);
+  // Before the read-back: one reminder of a usual product they did not order; "yes" adds it.
+  r = call('R063', ['haan', 'nahi, Parachute 500 ml 10 bhej do', 'bas itna hi', 'haan']);
+  check('"that\'s all" -> one reminder of a usual product from last time, "yes" adds it', r.turns[3].en.startsWith('Last time you also took') && Object.keys(cart(r.c)).length === 2, r.said);
+  // A much bigger quantity than usual is checked once before it is written.
+  r = call('R063', ['haan', 'Saffola Gold 5 litre 300 bhej do']);
+  check('300 when the shop usually takes 12 -> asked to confirm, nothing ordered yet', r.c.pending.type === 'bigQty' && !r.c.tools.state.cart.length, r.last.en);
+  // A number inside a complaint is not an order.
+  r = call('R063', ['haan', 'Saffola Gold 5 litre 12 bhej do', 'last week 2 bottle toot ke aaye the']);
+  check('"2 bottles came broken" logs a complaint and does not change the order', cart(r.c).P007 === 12 && r.sum.complaints.length === 1, r.said);
+
+  // The sentence that made a keyword bot end the call with "no order": big coconut oil "dabba", 6 pieces.
+  r = call('R027', ['haan ji bolo, kaun bol raha hai?', 'bhaiya woh jo naariyal tel wala bada dabba hota hai na, usme se thoda bhej do, 6 piece', 'haan']);
+  check('"yes, who is this?" -> says who is calling, then the offer', /^I am Marico Mitra/.test(r.turns[1].en), r.turns[1].en);
+  check('"naariyal tel wala bada dabba ... 6 piece" -> big coconut oil confirmed, 6 pieces ordered', /By the big one, do you mean Parachute Coconut Oil 1 litre/.test(r.turns[2].en) && cart(r.c).P003 === 6, r.said);
+
+  // "OK, that's all" while asked "anything else?" ends the order, it is not "yes, more".
+  r = call('R063', ['haan', 'nahi, Parachute 500 ml 10 bhej do', 'chalo theek hai, baaki aap dekh lo, itna hi']);
+  check('"theek hai ... itna hi" at "anything else?" -> wraps up, not "what would you like?"', ['remind', 'crossSell', 'confirm'].includes(r.c.pending && r.c.pending.type), r.last.en);
+
+  // ---- the 4 bugs found by testing the live page (9 Dec) ----
+  // 1. A product question left open is asked again before the read-back, never dropped.
+  r = call('R063', ['haan', 'Saffola 5 litre 2 bhejo aur Parachute bada wala 3', 'price kya hai saffola ka?', 'theek hai, aur kuch nahi']);
+  check('bug 1: the open "big Parachute = 1 litre?" is answered, and the order has it', cart(r.c).P003 === 3 || r.turns.slice(3).some((t) => /1 litre/.test(t.en) && t.pending), r.said);
+  // 2. A price question on a brand uses the pack already in the order.
+  check('bug 2: "Saffola price?" with Saffola Gold 5 litre in the order -> its price, not "which one?"', /Saffola Gold 5 litre is 820 rupees/.test(r.turns[3].en), r.turns[3].en);
+  // 3 + 4. Second product of a sentence kept while the first one's size is asked; a new quantity is acknowledged.
+  r = call('R063', ['haan', 'send 10 Parachute 100ml and 2 dozen Livon', 'make parachute 15', '500 ml', 'thats all']);
+  check('bug 4: "make Parachute 15" during the size question -> "15 pieces", size asked again', /^Sure, 15 pieces\. Parachute Coconut Oil comes in/.test(r.turns[3].en), r.turns[3].en);
+  check('bug 3: the Livon from the same sentence is not lost', r.turns.slice(4).some((t) => /Livon/.test(t.en)) && cart(r.c).P001 === 15, r.said);
+}
+
+// =============================================================================================
+section('8. What the voice is given (no punctuation read out, brand names in the language\'s script)');
+{
+  const ST = require(R('voice/speech_text.js'));
+  let all = true, bad = '';
+  for (const lang of LANGS) {
+    // every agent line of every language, with sample values
+    const P = packs[lang];
+    const sample = { shop: 'Test Store', items: [{ name: 'Saffola Gold 5 litre', qty: 12 }], days: 9, name: 'Parachute Coconut Oil 500 ml',
+      qty: 3, price: 176, mrp: 220, margin: 44, peerShare: 42, usual: 12, family: 'Parachute Coconut Oil', sizes: ['200 ml', '500 ml'],
+      names: ['A', 'B'], lines: [{ name: 'Livon Serum 50 ml', qty: 2 }], total: 1640, available: 5, short: 2, alts: [], when: 'x', units: 4, count: 1 };
+    for (const k of Object.keys(P.say)) {
+      const out = P.say[k](sample);
+      for (const line of [].concat(out)) {
+        const said = ST.forVoice(line, P.locale).join(' ');
+        if (/[,?!:;%₹"]/.test(said) || (lang !== 'en' && /saffola|parachute|livon/i.test(said))) { all = false; bad = `${lang}.${k}: ${said}`; }
+      }
+    }
+  }
+  check('every line of every language: no punctuation or symbols left, brand names in the script', all, bad);
+  check('"42%" is said as a word', ST.forVoice('42% of shops', 'en-IN')[0] === '42 percent of shops' && ST.forVoice('42% दुकानें', 'hi-IN')[0] === '42 प्रतिशत दुकानें');
+  check('Tamil: "Livon" ends without an extra vowel', ST.forVoice('Livon', 'ta-IN')[0] === 'லிவோந்');
 }
 
 // =============================================================================================
