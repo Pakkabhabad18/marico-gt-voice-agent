@@ -72,7 +72,6 @@
       'kuch mat bhejo', 'cancel all'],
     repeat: ['repeat', 'say again', 'say that again', 'dobara bolo', 'phir se bolo', 'fir se bolo', 'kya bola', 'kya kaha', 'samjha nahi',
       'samajh nahi aaya', 'pardon', 'sorry what', 'again please'],
-    change: ['change', 'badal', 'badlo', 'instead', 'make it', 'update', 'nahi nahi', 'balki', 'not ', 'correct it', 'karo', 'kar do'],
     greeting: ['hello', 'hi', 'namaste', 'namaskar', 'vanakkam', 'hallo'],
     // "else" in a conditional quantity: "rate kam karoge toh 20, warna 10"
     otherwise: ['warna', 'varna', 'nahi to', 'nahi toh', 'otherwise', 'else', 'or else'],
@@ -102,8 +101,9 @@
     pachees: 25, pachchis: 25, thirty: 30, tees: 30, forty: 40, chalis: 40, chaalis: 40, fifty: 50, pachas: 50, pachaas: 50,
     sixty: 60, saath: 60, hundred: 100, sau: 100, 'ek sau': 100, dozen: 12, darjan: 12, 'half dozen': 6, 'aadha darjan': 6,
   };
-  // "do" is also a Hindi verb ("bhej do"); it only counts as 2 when followed by a unit or product word.
-  const AMBIGUOUS_NUMBER_WORDS = new Set(['do', 'char', 'saath', 'teen']);
+  // "do" (2) is also the Hindi verb "give" ("bhej do") and "saath" (60) also means "with";
+  // these two only count as numbers when a unit or product word follows them.
+  const AMBIGUOUS_NUMBER_WORDS = new Set(['do', 'saath']);
 
   // Units the retailer may say. Only pieces are ordered; boxes are NOT converted (no box size in the data, CS07).
   const UNITS = {
