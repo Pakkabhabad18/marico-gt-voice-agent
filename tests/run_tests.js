@@ -318,11 +318,27 @@ section('7. Sales behaviour (talks like a salesperson, from the shop\'s own hist
   // The sentence that made a keyword bot end the call with "no order": big coconut oil "dabba", 6 pieces.
   r = call('R027', ['haan ji bolo, kaun bol raha hai?', 'bhaiya woh jo naariyal tel wala bada dabba hota hai na, usme se thoda bhej do, 6 piece', 'haan']);
   check('"yes, who is this?" -> says who is calling, then the offer', /^I am Marico Mitra/.test(r.turns[1].en), r.turns[1].en);
-  check('"naariyal tel wala bada dabba ... 6 piece" -> big coconut oil confirmed, 6 pieces ordered', /By the big one, do you mean Parachute Coconut Oil 1 litre/.test(r.turns[2].en) && cart(r.c).P003 === 6, r.said);
+  check('"naariyal tel wala bada dabba ... 6 piece" -> big coconut oil confirmed, 6 pieces ordered', /By the big one, do you mean Parachute 1 litre/.test(r.turns[2].en) && cart(r.c).P003 === 6, r.said);
 
   // "OK, that's all" while asked "anything else?" ends the order, it is not "yes, more".
   r = call('R063', ['haan', 'nahi, Parachute 500 ml 10 bhej do', 'chalo theek hai, baaki aap dekh lo, itna hi']);
   check('"theek hai ... itna hi" at "anything else?" -> wraps up, not "what would you like?"', ['remind', 'crossSell', 'confirm'].includes(r.c.pending && r.c.pending.type), r.last.en);
+
+  // Same product, second pack said with only its size: "Parachute 500 ml 12 aur 200 ml 8".
+  r = call('R027', ['haan ji', 'nahi, Parachute 500 ml 12 aur 200 ml 8 bhej do', 'bas itna hi', 'haan']);
+  check('"Parachute 500 ml 12 aur 200 ml 8" -> both packs; "bas itna hi" during the stock question asks it again, then closes',
+    cart(r.c).P002 === 8 && cart(r.c).P001 === 11 && r.c.pending && r.c.pending.type !== 'anythingElse' && !r.c.ended, r.said);
+  // Short names in speech, packs of one product said together; the order panel keeps full names.
+  {
+    const d = new Conversation({ catalog: cat, planner, retailerId: 'R027', common, packs, lang: 'hi' });
+    d.start(); d.respond('haan'); d.respond('Parachute 500 ml 10 aur Parachute 200 ml 8');
+    const t = d.respond('bas itna hi'); const rb = d.respond('nahi');
+    check('spoken lines use short names grouped by brand ("Parachute 500 ml 10 पीस और 200 ml 8 पीस")', /Parachute 500 ml 10 पीस और 200 ml 8 पीस/.test(rb.text), rb.text);
+    check('the order panel keeps the full product names', rb.cart.some((l) => l.name === 'Parachute Coconut Oil 500 ml'));
+  }
+  // "Same as last time" with many products: count and total, not every product read out.
+  r = call('R042', ['haan ji', 'same as last time bhej do']);
+  check('a long list just added is said as a count and total', /^Done, all \d+ products are added\. Your order so far comes to \d+ rupees/.test(r.last.en), r.last.en);
 
   // ---- the 4 bugs found by testing the live page (9 Dec) ----
   // 1. A product question left open is asked again before the read-back, never dropped.
@@ -337,7 +353,7 @@ section('7. Sales behaviour (talks like a salesperson, from the shop\'s own hist
 }
 
 // =============================================================================================
-section('8. What the voice is given (no punctuation read out, brand names in the language\'s script)');
+section('8. What the voice is given (no symbols read out, brand names in the language\'s script, smooth pieces)');
 {
   const ST = require(R('voice/speech_text.js'));
   let all = true, bad = '';
@@ -350,18 +366,25 @@ section('8. What the voice is given (no punctuation read out, brand names in the
     for (const k of Object.keys(P.say)) {
       const out = P.say[k](sample);
       for (const line of [].concat(out)) {
-        const said = ST.forVoice(line, P.locale).join(' ');
-        if (/[,?!:;%₹"]/.test(said) || (lang !== 'en' && /saffola|parachute|livon/i.test(said))) { all = false; bad = `${lang}.${k}: ${said}`; }
+        const pieces = ST.forVoice(line, P.locale), said = pieces.join(' ');
+        // allowed: commas (a pause) and a full stop / "?" ending each sentence; nothing else
+        const badMark = /[!:;%₹"]/.test(said) || /[?.।](?!\s|$)/.test(said.replace(/\d\.\d/g, '')) || pieces.some((x) => x.length > 160);
+        if (badMark || (lang !== 'en' && /saffola|parachute|livon/i.test(said))) { all = false; bad = `${lang}.${k}: ${said}`; }
       }
     }
   }
-  check('every line of every language: no punctuation or symbols left, brand names in the script', all, bad);
-  check('"42%" is said as a word', ST.forVoice('42% of shops', 'en-IN')[0] === '42 percent of shops' && ST.forVoice('42% दुकानें', 'hi-IN')[0] === '42 प्रतिशत दुकानें');
-  check('Tamil: "Livon" ends without an extra vowel', ST.forVoice('Livon', 'ta-IN')[0] === 'லிவோந்');
+  check('every line of every language: no symbols left, short pieces, brand names in the script', all, bad);
+  check('"42%" is said as a word', ST.forVoice('42% of shops', 'en-IN')[0] === '42 percent of shops.' && ST.forVoice('42% दुकानें', 'hi-IN')[0] === '42 प्रतिशत दुकानें।');
+  check('Tamil: "Livon" ends without an extra vowel', ST.forVoice('Livon', 'ta-IN')[0] === 'லிவோந்.');
+  {
+    const v = ST.forVoice('नमस्ते! मैं Marico Mitra बोल रही हूँ, Marico की AI सहायक। क्या मेरी बात Gupta Stores से हो रही है?', 'hi-IN');
+    check('sentences joined into one smooth piece; comma kept as a pause; a question keeps "?"', v.length === 1 &&
+      v[0] === 'नमस्ते। मैं मैरिको मित्रा बोल रही हूँ, मैरिको की एआई सहायक। क्या मेरी बात Gupta Stores से हो रही है?', JSON.stringify(v));
+  }
   // Last resort when the browser's Hindi voice skips Devanagari: the same line in Latin letters
   const lat = ST.forVoice('नमस्ते! मैं Marico Mitra बोल रही हूँ। क्या इस बार भी उतना ही भेज दूँ? मार्जिन 20% है', 'hi-IN', { latin: true });
   check('Hindi in Latin letters for a voice that cannot read Devanagari', JSON.stringify(lat) ===
-    JSON.stringify(['namaste', 'main Marico Mitra bol rahi hoon', 'kya is baar bhi utna hi bhej doon', 'maarjin 20 pratishat hai']), JSON.stringify(lat));
+    JSON.stringify(['namaste. main Marico Mitra bol rahi hoon. kya is baar bhi utna hi bhej doon? margin 20 pratishat hai.']), JSON.stringify(lat));
   check('Latin letters: the final and middle "a" is dropped as Hindi does (karte, samajhte, sahaayak)', ST.toLatin('करते समझते सहायक') === 'karte samajhte sahaayak', ST.toLatin('करते समझते सहायक'));
 }
 
