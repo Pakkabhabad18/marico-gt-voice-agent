@@ -188,6 +188,8 @@
   }
 
   // Words that come after an hour ("5 baje", "5 pm"), in each language.
+  // "5%" / "5 percent" is a discount size, not a quantity.
+  const PERCENT_AFTER = /^(%|percent|pct|pratishat|प्रतिशत|टक्के|ટકા|শতাংশ|ଶତକଡ଼ା|சதவீதம்|శాతం|ಶೇಕಡಾ|ശതമാനം)$/;
   const TIME_AFTER = /^(am|pm|baje|bje|oclock|o'clock|बजे|வாஜே|மணிக்கு|மணி|గంటలకు|గంటల|ಗಂಟೆಗೆ|ಗಂಟೆ|മണിക്ക്|മണി|वाजता|વાગ્યે|টায়|টার|ଟାରେ|ଟା|বজাত)$/;
 
   // ---------- 5. the main function ----------
@@ -241,6 +243,7 @@
       if (n === null) continue;
       // "5 baje" / "5 pm" is a time, not a quantity: leave it to parseTime().
       if (TIME_AFTER.test(tokens[i + len] || '')) { take(i, len + 1); i += len; continue; }
+      if (PERCENT_AFTER.test(tokens[i + len] || '')) { take(i, len + 1); i += len; continue; }
       const after = unitAt(i + len);
       // Hindi "do" (= 2) is also "give"; "char"/"teen"/"saath" also have other meanings. Count them only before a unit/product.
       if (len === 1 && L.ambiguous.has(tokens[i])) {
@@ -344,6 +347,12 @@
         }
         out.items.push({ q, qty, unit, matches, converted, text: tokens.slice(p.i, p.end).join(' ') });
       }
+    }
+    // "20 Livon if discount, otherwise 10": the 10 may sit after a comma, away from the product.
+    // With one product and no number of its own, the "otherwise" number is its quantity.
+    if (out.conditional && out.items.length === 1 && out.items[0].qty === null) {
+      out.items[0].qty = out.conditional.elseQty;
+      if (out.bareQty === out.conditional.elseQty) { out.bareQty = null; out.bareUnit = null; }
     }
     return out;
   }

@@ -79,7 +79,7 @@
     ]);
   }
 
-  // Sarvam voice through the Worker: POST /tts {text, lang} -> {audio: base64 wav}. 8 s limit.
+  // Sarvam voice through the Worker: POST /tts {text, lang} -> {audio: base64, mime}. 8 s limit.
   async function sayWithWorker(text, locale) {
     if (!worker()) return false;
     try {
@@ -91,9 +91,9 @@
       });
       clearTimeout(t);
       if (!r.ok) return false;
-      const { audio: b64 } = await r.json();
+      const { audio: b64, mime } = await r.json();
       if (!b64) return false;
-      audio = new Audio('data:audio/wav;base64,' + b64);
+      audio = new Audio(`data:${mime || 'audio/mpeg'};base64,` + b64);
       await new Promise((res) => { audio.onended = audio.onerror = res; audio.play().catch(res); });
       return true;
     } catch (e) {

@@ -54,7 +54,7 @@
     _say(key, params) { this.parts.push([key, params || {}]); }
     _render(code) {
       const P = this.pack(code), E = this.packs.en;
-      return this.parts.map(([k, p]) => (k === '__free' ? p.text : (P.say[k] || E.say[k])(this._localise(p, code)))).join(' ');
+      return this.parts.map(([k, p]) => (k === '__free' ? (code === 'en' && p.en ? p.en : p.text) : (P.say[k] || E.say[k])(this._localise(p, code)))).join(' ');
     }
     // Product names stay as on the pack ("Parachute Coconut Oil 500 ml"); only the call language changes.
     // A callback time is kept raw ("today 17:00", "15:00-17:00") and each language file words it.
@@ -230,6 +230,9 @@
       }
 
       // 6. "Same as last time" / "send what you suggested" / "yes" to the opening offer.
+      // "Yes, what you suggested" while a cross-sell or confirm question is open is a plain yes,
+      // not a request to add the opening pitch again.
+      if (I.has('acceptSuggestion') && pend && pend !== 'pitch' && T.state.cart.length) { I.delete('acceptSuggestion'); I.add('yes'); }
       const acceptPitch = I.has('acceptSuggestion') || I.has('sameAsLast') || (pend === 'pitch' && I.has('yes') && !I.has('no') && !I.has('vague') && !p.items.length && p.bareQty === null);
       if (acceptPitch && (pend === 'pitch' || I.has('sameAsLast') || I.has('acceptSuggestion'))) {
         // "what you suggested" wins over "same as last time" if a sentence somehow has both
@@ -278,7 +281,10 @@
       if (I.has('howAreYou')) { this._say('howAreYou'); return this._reask(); }
       if (I.has('thanks')) { this._say('thanks'); return this._reask(); }
       if (I.has('greeting') || I.has('yes')) return this._reask();
-      if (opts.freeAnswer) { this.parts.push(['__free', { text: opts.freeAnswer }]); return this._reask(); }
+      if (opts.freeAnswer) {   // a string, or {text, en} with the English meaning for the screen
+        this.parts.push(['__free', typeof opts.freeAnswer === 'string' ? { text: opts.freeAnswer } : opts.freeAnswer]);
+        return this._reask();
+      }
       if (p.switchTo) return this._reask();
       this._say(text.trim().split(/\s+/).length >= 4 ? 'offTopic' : 'notUnderstood');
       this._reask();
@@ -376,10 +382,14 @@
     _setQty(sku, qty, I, standalone, added) {
       const name = this.cat.label(sku);
       const before = this.tools.state.cart.find((l) => l.sku === sku);
-      const r = this.tools.set_line(sku, qty);
+      // Same quantity as already in the order: nothing changes (no tool call, no "changed" line,
+      // and a read-back the shopkeeper already heard stays valid).
+      const same = before && before.qty === qty;
+      const r = same ? { ok: true } : this.tools.set_line(sku, qty);
       if (r.ok) {
         this.pending = this.pending && ['askQty', 'unitClarify', 'overStock', 'whichForQty', 'confirmPick', 'whichPack', 'whichProduct', 'checkHeard'].includes(this.pending.type) ? null : this.pending;
-        if (before) this._say('updated', { name, qty });                               // 10 -> 15 replaces (CS04)
+        if (same) { /* nothing to say */ }
+        else if (before) this._say('updated', { name, qty });                          // 10 -> 15 replaces (CS04)
         else if (added) added.push({ qty, name }); else this._say('added', { items: [{ qty, name }] });
         if (standalone) { if (this.pending && ['confirm', 'correct'].includes(this.pending.type)) return this._readBack(); return this._afterAdd(); }
         return 'done';

@@ -158,13 +158,22 @@
   async function reply(text, confidence) {
     const call = S.call;
     const aiReady = GT.LLM && GT.LLM.ready();
-    if (S.mode === 'rules' || !aiReady) return call.respond(text, { confidence });
+    if (S.mode === 'rules' || !aiReady) { S.lastAI = null; return call.respond(text, { confidence }); }
 
+    S.lastAI = null;
     const rules = call.understand(text);
-    if (S.mode === 'auto' && !call.isUnclear(rules)) return call.respond(text, { confidence });
+    if (S.mode === 'auto' && !call.isUnclear(rules)) return call.respond(text, { confidence });   // rules were sure
 
+    // If the AI is slow, say a short filler ("one second") so the line is not silent.
+    const filler = setTimeout(() => {
+      const pack = packs[call.lang] || packs.en;
+      addNote(`Agent: "${pack.say.filler()}" (AI is thinking)`);
+      if ($('speakToggle').checked && GT.Voice) GT.Voice.speak(pack.say.filler(), pack.locale).catch(() => {});
+    }, 1200);
     const ai = await GT.LLM.understand(text, call).catch(() => null);  // null = AI down, slow or unsure
-    if (!ai) return call.respond(text, { confidence });
+    clearTimeout(filler);
+    if (!ai) { S.lastAI = 'AI unavailable, rules used'; return call.respond(text, { confidence }); }
+    S.lastAI = `AI (${ai.provider}, ${ai.ms} ms)`;
     return call.respond(text, { parsed: ai.parsed, freeAnswer: ai.freeAnswer, confidence });
   }
 
@@ -182,7 +191,8 @@
 
   function showAgent(turn) {
     const pack = packs[turn.lang] || packs.en;
-    addMsg('agent', turn.text, turn.en, `Agent · ${pack.name}${turn.mode === 'llm' ? ' · AI understood' : ''}`);
+    const how = S.lastAI || (S.call.transcript.length > 1 ? 'rules' : '');   // who understood the shopkeeper's line
+    addMsg('agent', turn.text, turn.en, `Agent · ${pack.name}${how ? ' · understood by ' + how : ''}`);
     renderOrder(turn);
     renderTools(turn.tools);
     if (turn.lang !== S.lastLang) { S.lastLang = turn.lang; renderSamples(); showVoice(pack); }
