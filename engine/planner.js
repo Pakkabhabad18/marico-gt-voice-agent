@@ -20,8 +20,9 @@
   // Example: buys every 20 days, last bought 17 days ago -> 17/20 = 0.85 -> due.
   // 80% (not 100%) so we call a little before they run out, not after.
   const DUE_AT = 0.8;
-  // Keep the call short: offer at most three products; the retailer can always ask for more.
-  const PITCH_LINES = 3;
+  // Keep the opening short, the way a salesperson talks: two products from the last order.
+  // The rest of the due products come up later ("anything you are missing?" reminders).
+  const PITCH_LINES = 2;
 
   // Round to a whole number of pieces, at least 1.
   function round(x) { return Math.max(1, Math.round(x)); }
@@ -48,20 +49,30 @@
         // is ~0.86 of the monthly average, so the average is close to one order's size.)
         const usual = round((h.Average_Monthly_Quantity_Units * 2 + h.Last_Order_Quantity_Units) / 3);
         const suggested = Math.min(usual, stock.units);              // never suggest more than the distributor has
+        // The opening offer repeats the LAST order ("same as last time?"), which is what a shopkeeper
+        // remembers. Only offered when the distributor can supply all of it.
+        const repeatQty = h.Last_Order_Quantity_Units;
         // If out of stock, find in-stock alternatives to offer instead.
         const subs = stock.units > 0 ? [] : cat.substitutes(dist, h.SKU_ID, 2);
         return {
           sku: h.SKU_ID, name: cat.label(h.SKU_ID), brand: p.Brand, price: p.Distributor_Billing_Price_INR,
           last: h.Last_Order_Quantity_Units, previous: h.Previous_Order_Quantity_Units, avgMonthly: h.Average_Monthly_Quantity_Units,
           daysSince: h.Days_Since_Last_Order, dueRatio: +dueRatio.toFixed(2), due: dueRatio >= DUE_AT,
-          usual, suggested, stock: stock.units, stockStatus: stock.status, substitutes: subs,
+          usual, suggested, repeatQty, stock: stock.units, stockStatus: stock.status, substitutes: subs,
+          mrp: p.MRP_INR, margin: p.MRP_INR - p.Distributor_Billing_Price_INR,   // shopkeeper's earning per piece
           why: `${h.Days_Since_Last_Order} days since last order vs ${freq}-day cycle; usual ${usual} (avg ${h.Average_Monthly_Quantity_Units}, last ${h.Last_Order_Quantity_Units})` +
             (stock.units < usual ? `; distributor has ${stock.units}` : ''),
         };
       }).sort((a, b) => b.dueRatio - a.dueRatio || b.usual * b.price - a.usual * a.price);
 
       // Sorted most overdue first. Pitch = due AND in stock. Blocked = due but out of stock.
-      const pitch = lines.filter((l) => l.due && l.stock > 0).slice(0, PITCH_LINES);
+      const pitch = lines.filter((l) => l.due && l.stock >= l.repeatQty).slice(0, PITCH_LINES);
+      // Other due products the shop usually buys: the agent reminds about these before closing
+      // ("last time you also took X, shall I add it?"). Low-stock ones are offered at what is available.
+      const remind = lines.filter((l) => l.due && l.stock > 0 && !pitch.includes(l))
+        .map((l) => Object.assign({}, l, { repeatQty: Math.min(l.repeatQty, l.stock) }));
+      // What they bought most recently (for "what did I buy last time?"): newest first.
+      const recent = lines.slice().sort((a, b) => a.daysSince - b.daysSince || b.last * b.price - a.last * a.price);
       const blocked = lines.filter((l) => l.due && l.stock === 0);
       const crossSell = this.crossSell(r, bought, pitch);
 
@@ -69,16 +80,17 @@
       //   up to 100 points for how overdue the shop is (capped at 2x its cycle)
       //   + 1 point per Rs 100 of likely order value (capped at twice its typical order)
       const maxDue = lines.length ? Math.max(...lines.map((l) => l.dueRatio)) : 0;
-      const pitchValue = pitch.reduce((s, l) => s + l.suggested * l.price, 0);
+      const pitchValue = pitch.concat(remind).reduce((s, l) => s + l.repeatQty * l.price, 0);
       const score = r.Do_Not_Call_Flag === 'Yes' ? 0 : Math.round(Math.min(maxDue, 2) * 50 + Math.min(pitchValue, r.Typical_Order_Value_INR * 2) / 100);
 
       return {
-        retailer: r, distributor: dist, lines, pitch, blocked, crossSell,
+        retailer: r, distributor: dist, lines, pitch, remind, recent, blocked, crossSell,
         pitchValue, maxDue: +maxDue.toFixed(2), score,
         skip: r.Do_Not_Call_Flag === 'Yes' ? 'Do-not-call flag in Retailer_Master' : null,
         reasons: [
           `Buys every ${freq} days; most overdue line is at ${Math.round(maxDue * 100)}% of the cycle`,
-          pitch.length ? `Pitch: ${pitch.map((l) => l.suggested + ' x ' + l.name).join(', ')} (about Rs ${pitchValue})` : 'Nothing due yet',
+          pitch.length ? `Opening offer (repeat of last order): ${pitch.map((l) => l.repeatQty + ' x ' + l.name).join(', ')}` : 'Nothing due yet',
+          remind.length ? `Remind before closing: ${remind.map((l) => l.name).join(', ')}` : null,
           blocked.length ? `Out of stock at ${dist}: ${blocked.map((l) => l.name).join(', ')}` : null,
           crossSell ? `Cross-sell: ${crossSell.name}. ${crossSell.why}` : 'No cross-sell that the history supports',
         ].filter(Boolean),
@@ -116,7 +128,11 @@
       for (const [sku, why] of options) {
         if (ok(sku)) {
           const p = cat.product(sku);
-          return { sku, name: cat.label(sku), brand: p.Brand, price: p.Distributor_Billing_Price_INR, qty: sku === 'P011' ? 12 : 3, why, label };
+          // Proof from the data: how many shops of the same type already buy it ("40% of kiranas like yours").
+          const peers = [...cat.retailers.values()].filter((x) => x.Outlet_Type === r.Outlet_Type && x.Retailer_ID !== r.Retailer_ID);
+          const peerShare = peers.length ? Math.round(100 * peers.filter((x) => cat.history(x.Retailer_ID).some((h) => h.SKU_ID === sku)).length / peers.length) : 0;
+          return { sku, name: cat.label(sku), brand: p.Brand, price: p.Distributor_Billing_Price_INR, mrp: p.MRP_INR,
+            margin: p.MRP_INR - p.Distributor_Billing_Price_INR, qty: sku === 'P011' ? 12 : 3, why, label, peerShare, outletType: r.Outlet_Type };
         }
       }
       return null;

@@ -42,24 +42,26 @@
     item, join, rs, when,
     say: {
       // --- opening and identity (no shop data is shared until the person confirms) ---
-      greet: (p) => `Hello! This is Marico's AI ordering assistant. Am I speaking with ${p.shop}?`,
+      greet: (p) => `Hello! This is Marico Mitra, the AI ordering assistant from Marico. Am I speaking with ${p.shop}?`,
       greetAsk: (p) => `Just to check, am I speaking with ${p.shop}?`,
       wrongPerson: () => `Sorry for the trouble, I must have the wrong number. Have a good day.`,
       ownerAway: (p) => `No problem. I will call back ${p.when} to speak with the owner. Thank you.`,
 
       // --- the pitch, built from the pre-call plan ---
-      pitch: (p) => `Thank you! Your usual stock may be running low. Shall I send ${join(p.items.map(item))}?`,
-      pitchAgain: (p) => `Shall I send ${join(p.items.map(item))}?`,
+      // "Last time" = the shop's own last order from the purchase history; days = how long ago.
+      pitch: (p) => `Thank you! You last took ${join(p.items.map(item))} about ${p.days} days ago, so it should be running low by now. Shall I send the same again?`,
+      pitchAgain: (p) => `Shall I send ${join(p.items.map(item))} again?`,
       nothingDue: () => `Thank you! What would you like to order today?`,
       askOrder: () => `Which products and how many pieces would you like?`,
 
       // --- building the order ---
-      added: (p) => `Noted: ${join(p.items.map(item))}.`,
+      // Several ways to say the common lines, so the agent does not sound like a recording.
+      added: (p) => [`Noted, ${join(p.items.map(item))}.`, `Done, ${join(p.items.map(item))} added.`, `Okay, ${join(p.items.map(item))}.`],
       updated: (p) => `Changed ${p.name} to ${p.qty} pieces.`,
       removed: (p) => `Removed ${p.name}.`,
       cancelled: () => `Okay, I have cleared the order.`,
       askQty: (p) => `How many pieces of ${p.name}?` + (p.usual ? ` You usually take ${p.usual}.` : ''),
-      whichPack: (p) => `${p.family} comes in ${join(p.sizes)}. Which one?`,
+      whichPack: (p) => (p.qty ? `Sure, ${p.qty} pieces. ` : '') + `${p.family} comes in ${join(p.sizes)}. Which one?`,
       whichProduct: (p) => `Which one do you mean: ${join(p.names)}?`,
       confirmPick: (p) => `By the small one, do you mean ${p.name}?`,
       confirmPickLarge: (p) => `By the big one, do you mean ${p.name}?`,
@@ -73,12 +75,26 @@
       outOfStock: (p) => `${p.name} is out of stock at your distributor right now.` + (p.alts && p.alts.length ? ` I can offer ${join(p.alts)} instead, if that helps.` : ''),
       altAskQty: (p) => `How many pieces of ${p.name}?`,
       backorder: (p) => `I have noted ${p.short} more of ${p.name} to follow up when stock arrives.`,
-      anythingElse: () => `Anything else?`,
+      anythingElse: () => [`Anything else?`, `What else would you like?`, `Anything more for today?`],
       checkHeard: (p) => `Sorry, the line was not clear. Did you say ${join(p.items.map(item))}?`,
 
       // --- one cross-sell, once, easy to refuse ---
-      crossSell: (p) => `One suggestion: shops like yours also do well with ${p.name}, ${rs(p.price)} each. Shall I add ${p.qty}?`,
-      crossSellNo: () => `No problem.`,
+      // Proof from the data (share of similar shops that stock it) + the shop's margin + an easy way out.
+      crossSell: (p) => `One suggestion: ${p.peerShare ? `${p.peerShare}% of shops like yours already stock ${p.name}` : `${p.name} is doing well in shops like yours`}. It costs you ${rs(p.price)} and you earn ${rs(p.margin)} on each piece. Shall I add ${p.qty} to try? No problem if not.`,
+      forYou: (p) => `For your shop I would suggest ${p.name}. ${p.peerShare ? `${p.peerShare}% of shops like yours stock it, and ` : ''}you earn ${rs(p.margin)} on each piece. Shall I add ${p.qty} to try?`,
+      adviceNew: (p) => `Your regular items look fine for now. One thing worth trying is ${p.name}${p.peerShare ? `, ${p.peerShare}% of shops like yours already stock it` : ''}, with ${rs(p.margin)} margin per piece. Shall I add ${p.qty}?`,
+      // --- sales help from the shop's own history ---
+      advice: (p) => `Going by your past orders, these are due now: ${join(p.items.map(item))}. Shall I send these?`,
+      nothingDueNow: () => `Going by your past orders, nothing is due just yet.`,
+      lastOrder: (p) => `Your last order, about ${p.days} days ago, had ${join(p.items.map(item))}.`,
+      sameAgain: () => `Shall I send the same again?`,
+      noHistory: () => `I don't see any past orders for your shop yet.`,
+      catalog: () => `We have Parachute coconut oil and hair care, Saffola cooking oils, oats and honey, Livon serum, Set Wet gel and deo, and Nihar hair oil.`,
+      remind: (p) => `Last time you also took ${p.qty} ${p.name}. Shall I add that too?`,
+      beforeClose: () => `Just one thing before I read back.`,
+      bigQty: (p) => `${p.qty} pieces of ${p.name}? That is much more than your usual ${p.usual}, so I want to be sure. Shall I put ${p.qty}?`,
+      priceList: (p) => `For you: ${join(p.items.map((i) => `${i.name} is ${rs(i.price)}`))}.`,
+      crossSellNo: () => [`No problem.`, `Okay, no problem.`, `Sure, no worries.`],
 
       // --- read-back and confirmation ---
       readBack: (p) => `Let me repeat your order: ${join(p.lines.map(item))}. Total ${rs(p.total)} at billing price. Shall I place the order?`,
@@ -99,20 +115,21 @@
       discountCond: (p) => `I can't offer a discount, so I will go with ${p.qty} pieces as you said.`,
 
       // --- questions ---
-      price: (p) => `${p.name} is ${rs(p.price)} per piece for you` + (p.mrp ? `, MRP ${rs(p.mrp)}.` : '.'),
+      price: (p) => `${p.name} is ${rs(p.price)} per piece for you` + (p.mrp ? `, MRP ${rs(p.mrp)}, so you earn ${rs(p.margin)} on each piece.` : '.'),
       inStock: (p) => `Yes, ${p.name} is available.`,
       lowStock: (p) => `${p.name} is available, but only ${p.units} pieces are left with your distributor.`,
       sizes: (p) => `${p.family} comes in ${join(p.sizes)}.`,
       total: (p) => (p.count ? `So far ${p.count} ${p.count === 1 ? 'item' : 'items'}, total ${rs(p.total)}.` : `Nothing is in the order yet.`),
       delivery: () => `The order goes to your distributor right after this call, and they deliver on their usual schedule.`,
       credit: () => `Payment terms stay the same as with your distributor. I can't change them on this call.`,
-      whoAmI: () => `I am Marico's AI ordering assistant, calling to take your order. I can also connect you to a sales officer.`,
+      whoAmI: () => `I am Marico Mitra, Marico's AI ordering assistant, calling to take your order. If you prefer, I can ask a sales officer to call you.`,
       howAreYou: () => `I am fine, thank you!`,
       thanks: () => `You are welcome!`,
       offTopic: () => `Sorry, I can only help with your Marico order on this call.`,
       notUnderstood: () => `Sorry, I didn't catch that. Could you say it again?`,
       switched: (p) => `Sure, I will speak in ${(p && p.langName) || 'English'}.`,
       goodbye: () => `Thank you, have a good day!`,
+      crossSellAgain: (p) => `Shall I add ${p.qty} ${p.name} to try?`,
       filler: () => `One moment please.`,
     },
   };

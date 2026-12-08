@@ -25,6 +25,10 @@
 
   // Language names in the workbook -> our codes.
   const LANG_CODE = { English: 'en', Hindi: 'hi', Tamil: 'ta', Telugu: 'te', Kannada: 'kn', Malayalam: 'ml', Marathi: 'mr', Gujarati: 'gu', Bengali: 'bn', Odia: 'or', Assamese: 'as' };
+  // Questions about ONE product that must get an answer before the order is read back.
+  // If the shopkeeper talks about something else meanwhile, the question is "parked" and asked again later,
+  // so a product they mentioned is never silently dropped.
+  const CLARIFY = ['askQty', 'whichPack', 'whichProduct', 'confirmPick', 'unitClarify', 'overStock', 'whichForQty', 'bigQty'];
 
   class Conversation {
     constructor(o) {
@@ -40,6 +44,8 @@
       this.focus = null;            // the product we last talked about ("make it 15" applies here)
       this.queue = [];              // more products from the same sentence, handled after the current question
       this.crossSellDone = false;   // one cross-sell per call, never repeated
+      this.remindDone = false;      // one "last time you also took X" reminder per call
+      this.parked = [];             // product questions left open while the shopkeeper talked about something else
       this.ended = false;
       this.transcript = [];         // [{who, text, en, lang}]
       this.lastAgent = null;
@@ -54,7 +60,13 @@
     _say(key, params) { this.parts.push([key, params || {}]); }
     _render(code) {
       const P = this.pack(code), E = this.packs.en;
-      return this.parts.map(([k, p]) => (k === '__free' ? (code === 'en' && p.en ? p.en : p.text) : (P.say[k] || E.say[k])(this._localise(p, code)))).join(' ');
+      return this.parts.map(([k, p], i) => {
+        if (k === '__free') return code === 'en' && p.en ? p.en : p.text;
+        const out = (P.say[k] || E.say[k])(this._localise(p, code));
+        // A line can have a few ways of saying it (so the agent does not sound like a recording).
+        // The choice depends on the turn number, so the call language and the English meaning match.
+        return Array.isArray(out) ? out[(this.transcript.length + i) % out.length] : out;
+      }).join(' ');
     }
     // Product names stay as on the pack ("Parachute Coconut Oil 500 ml"); only the call language changes.
     // A callback time is kept raw ("today 17:00", "15:00-17:00") and each language file words it.
@@ -76,7 +88,25 @@
     }
 
     // Ask a question and remember that we are waiting for its answer.
-    _ask(pending, key, params) { this.pending = pending; this._say(key, params); }
+    _ask(pending, key, params) {
+      const cur = this.pending;
+      if (cur && CLARIFY.includes(cur.type) && !cur.reasked && !this._sameQ(cur, pending)) this.parked.push(cur);
+      this.pending = pending;
+      this._say(key, params);
+    }
+    // Same question again (e.g. "make Parachute 15" while we asked which Parachute size): not parked twice.
+    _sameQ(a, b) { return a.type === b.type && a.sku === b.sku && String(a.options) === String(b.options); }
+    // A product got its line: forget any parked question about it.
+    _unpark(sku) { this.parked = this.parked.filter((q) => q.sku !== sku && !(q.options || []).includes(sku)); }
+    // Ask a parked question again (once). Returns true if there was one.
+    _resumeParked() {
+      const q = this.parked.pop();
+      if (!q) return false;
+      q.reasked = true;
+      this.pending = q;
+      this._reask();
+      return true;
+    }
 
     // Repeat the open question (used after side questions and off-topic remarks).
     _reask() {
@@ -88,12 +118,14 @@
         case 'pitch': return this._say('pitchAgain', { items: p.items });
         case 'correct': return this._say('changeWhat');
         case 'askQty': return this._say('askQty', { name, usual: p.usual });
-        case 'whichPack': return this._say('whichPack', { family: p.family, sizes: p.options.map((s) => this.cat.product(s).Pack_Size) });
+        case 'whichPack': return this._say('whichPack', { family: p.family, sizes: p.options.map((s) => this.cat.product(s).Pack_Size), qty: p.qty });
+        case 'remind': return this._say('remind', { name, qty: p.qty });
+        case 'bigQty': return this._say('bigQty', { name, qty: p.qty, usual: p.usual });
         case 'whichProduct': return this._say('whichProduct', { names: p.options.map((s) => this.cat.label(s)) });
-        case 'confirmPick': return this._say('confirmPick', { name });
+        case 'confirmPick': return this._say(p.large ? 'confirmPickLarge' : 'confirmPick', { name });
         case 'overStock': return this._say('overStock', { name, available: p.available, short: p.asked - p.available });
         case 'unitClarify': return this._say('boxUnits', { name });
-        case 'crossSell': return this._say('crossSell', this.plan.crossSell);
+        case 'crossSell': return this._say('crossSellAgain', this.plan.crossSell);   // short: the pitch was already heard
         case 'confirm': return this._say('confirmAsk');
         case 'checkHeard': return this._say('checkHeard', { items: p.items.map((i) => ({ qty: i.qty, name: this.cat.label(i.sku) })) });
         case 'whichForQty': return this._say('whichForQty', { qty: p.qty });
@@ -110,11 +142,59 @@
       return this._finish();
     }
 
-    // Opening offer after the person is confirmed: the planner's due products and quantities.
+    // Opening offer after the person is confirmed, the way a salesperson opens:
+    // "Last time you took 12 X and 8 Y, about 11 days ago. Shall I send the same again?"
     _pitch() {
-      const items = this.plan.pitch.map((l) => ({ sku: l.sku, qty: l.suggested, name: l.name }));
-      if (items.length) this._ask({ type: 'pitch', items }, 'pitch', { items });
+      const src = this.plan.pitch.length ? this.plan.pitch : this.plan.remind.slice(0, 2);
+      const items = src.map((l) => ({ sku: l.sku, qty: l.repeatQty, name: l.name }));
+      if (items.length) this._ask({ type: 'pitch', items }, 'pitch', { items, days: Math.min(...src.map((l) => l.daysSince)) });
       else this._ask({ type: 'order' }, 'nothingDue');
+    }
+
+    // Products from the shop's own history that are due and not yet in today's order.
+    _dueNotInCart() {
+      const inCart = new Set(this.tools.state.cart.map((l) => l.sku));
+      return this.plan.pitch.concat(this.plan.remind).filter((l) => !inCart.has(l.sku));
+    }
+
+    /* "What should I take?" -> what is due, from their own buying, offered as a yes/no.
+     * If nothing is due, the one cross-sell is the advice. */
+    _advise() {
+      const due = this._dueNotInCart().slice(0, 3);
+      if (due.length) {
+        const items = due.map((l) => ({ sku: l.sku, qty: l.repeatQty, name: l.name }));
+        return this._ask({ type: 'pitch', items }, 'advice', { items });
+      }
+      if (this._offerCrossSell('adviceNew')) return;
+      this._say('nothingDueNow');
+      this._ask({ type: 'order' }, 'askOrder');
+    }
+
+    /* "What did I buy last time?" -> the newest lines of their history, then "same again?". */
+    _lastOrder() {
+      const recent = this.plan.recent.slice(0, 3);
+      if (!recent.length) { this._say('noHistory'); return this._ask({ type: 'order' }, 'askOrder'); }
+      this._say('lastOrder', { items: recent.map((l) => ({ name: l.name, qty: l.last })), days: recent[0].daysSince });
+      // "Same again?" only for lines the distributor can fully supply, so "same" is really the same.
+      const items = recent.filter((l) => l.stock >= l.last).map((l) => ({ sku: l.sku, qty: l.last, name: l.name }));
+      if (items.length) this._ask({ type: 'pitch', items }, 'sameAgain', { items });
+      else this._ask({ type: 'order' }, 'askOrder');
+    }
+
+    /* "What else do you have?" -> the brands, then one product picked for this shop. */
+    _catalogue() {
+      this._say('catalog');
+      if (!this._offerCrossSell('forYou')) this._reask();
+    }
+
+    // The one cross-sell of the call (if the planner found one, it is in stock and not yet offered).
+    _offerCrossSell(key) {
+      const cs = this.plan.crossSell, T = this.tools;
+      if (!cs || this.crossSellDone || T.state.cart.some((l) => l.sku === cs.sku) || T.check_stock(cs.sku).units < cs.qty) return false;
+      this.crossSellDone = true;
+      this.focus = cs.sku;            // "how much margin on it?" now means this product
+      this._ask({ type: 'crossSell' }, key || 'crossSell', cs);
+      return true;
     }
 
     // ---------- main entry ----------
@@ -188,10 +268,12 @@
 
       // 2. Identity: a "yes", a greeting back, or simply starting to order confirms the shop.
       if (pend === 'identity') {
-        if (I.has('yes') || I.has('greeting') || p.items.length || I.has('price') || I.has('stockQ')) {
+        const asks = ['price', 'stockQ', 'advice', 'history', 'catalog'].some((k) => I.has(k));
+        if (I.has('yes') || I.has('greeting') || p.items.length || asks) {
           T.verify_identity('yes');
           this.pending = null;
-          if (!p.items.length && !I.has('price') && !I.has('stockQ') && !I.has('complaint') && !I.has('notInterested') && !I.has('stockedUp')) return this._pitch();
+          if (I.has('whoAreYou')) this._say('whoAmI');        // "yes, who is this?" -> answer, then carry on
+          if (!p.items.length && !asks && !I.has('complaint') && !I.has('notInterested') && !I.has('stockedUp')) return this._pitch();
         } else if (I.has('notInterested')) {
           return this._end('notInterested', {}, 'no_order');
         } else if (I.has('whoAreYou')) {
@@ -203,6 +285,8 @@
 
       // 3. Things we record and then carry on with the call.
       if (I.has('complaint')) T.log_complaint(text);
+      // A number inside a complaint ("2 bottles came broken") is part of the complaint, not an order.
+      if (I.has('complaint')) p.bareQty = null;
       if (I.has('competitor')) T.log_insight(text, 'competitor');
       // "Dabur is giving a scheme" is market news, not a discount request for us.
       const discountAsk = I.has('discount') && (!I.has('competitor') || !!p.conditional);
@@ -230,22 +314,31 @@
       }
 
       // 6. "Same as last time" / "send what you suggested" / "yes" to the opening offer.
-      // "Yes, what you suggested" while a cross-sell or confirm question is open is a plain yes,
-      // not a request to add the opening pitch again.
-      if (I.has('acceptSuggestion') && pend && pend !== 'pitch' && T.state.cart.length) { I.delete('acceptSuggestion'); I.add('yes'); }
+      // "Yes, what you suggested" / "baaki aap dekh lo" while another question is open (a cross-sell,
+      // "the big one = 1 litre?") is a plain yes to that question, and after the shopkeeper said no
+      // to the opening offer it never brings that offer back.
+      if (I.has('acceptSuggestion') && ((pend && pend !== 'pitch') || this.pitchDeclined)) { I.delete('acceptSuggestion'); I.add('yes'); }
       const acceptPitch = I.has('acceptSuggestion') || I.has('sameAsLast') || (pend === 'pitch' && I.has('yes') && !I.has('no') && !I.has('vague') && !p.items.length && p.bareQty === null);
       if (acceptPitch && (pend === 'pitch' || I.has('sameAsLast') || I.has('acceptSuggestion'))) {
         // "what you suggested" wins over "same as last time" if a sentence somehow has both
-        const src = I.has('sameAsLast') && !I.has('acceptSuggestion') ? this.plan.pitch.map((l) => ({ sku: l.sku, qty: l.last }))
-          : (this.pending && this.pending.items) || this.plan.pitch.map((l) => ({ sku: l.sku, qty: l.suggested }));
+        const src = I.has('sameAsLast') && !I.has('acceptSuggestion') ? this.plan.pitch.concat(this.plan.remind).map((l) => ({ sku: l.sku, qty: l.repeatQty }))
+          : (this.pending && this.pending.items) || this.plan.pitch.map((l) => ({ sku: l.sku, qty: l.repeatQty }));
         this.pending = null;
         this._addMany(src);
         if (!p.items.length) return this._afterAdd();
       }
 
-      // 7. Products mentioned in this sentence.
+      // 6b. Sales questions: "what should I take?", "what did I buy last time?", "what else do you have?"
+      if (!p.items.length && p.bareQty === null) {
+        if (I.has('history')) return this._lastOrder();
+        if (I.has('advice')) return this._advise();
+        if (I.has('catalog') && !I.has('done')) return this._catalogue();
+      }
+
+      // 7. Products mentioned in this sentence. Products still waiting from an earlier sentence
+      // ("10 Parachute and 2 dozen Livon" while we asked the Parachute size) stay in the queue.
       if (p.items.length) {
-        this.queue = p.items.slice();
+        this.queue = p.items.concat(this.queue);
         return this._drainQueue(I);
       }
 
@@ -343,7 +436,17 @@
       if (m.length > 1) {
         const fam = this._family(m);
         const sameName = m.every((x) => x.Product_Name === m[0].Product_Name);
-        if (sameName) return this._askQ({ type: 'whichPack', options: m.map((x) => x.SKU_ID), family: fam, qty: it.qty, unit: it.unit }, 'whichPack', { family: fam, sizes: m.map((x) => x.Pack_Size) });
+        // A question ("Saffola price?") about several products: the one in the order or just discussed,
+        // otherwise answer for all of them (no need to ask "which one?" just to give prices).
+        if (it.qty === null && (I.has('price') || I.has('stockQ')) && !I.has('remove')) {
+          const known = m.find((x) => x.SKU_ID === this.focus) || m.find((x) => this.tools.state.cart.some((l) => l.sku === x.SKU_ID));
+          if (known) { this._answerAbout(known.SKU_ID, I); return this._reaskOrDone(); }
+          if (I.has('price') && m.length <= 4) {
+            this._say('priceList', { items: m.map((x) => ({ name: this.cat.label(x.SKU_ID), price: this.tools.get_price(x.SKU_ID).billing })) });
+            return this._reaskOrDone();
+          }
+        }
+        if (sameName) return this._askQ({ type: 'whichPack', options: m.map((x) => x.SKU_ID), family: fam, qty: it.qty, unit: it.unit }, 'whichPack', { family: fam, sizes: m.map((x) => x.Pack_Size), qty: it.qty });
         return this._askQ({ type: 'whichProduct', options: m.map((x) => x.SKU_ID), qty: it.qty, unit: it.unit }, 'whichProduct', { names: m.map((x) => this.cat.label(x.SKU_ID)) });
       }
       const sku = m[0].SKU_ID;
@@ -385,9 +488,17 @@
       // Same quantity as already in the order: nothing changes (no tool call, no "changed" line,
       // and a read-back the shopkeeper already heard stays valid).
       const same = before && before.qty === qty;
+      // Much more than this shop usually takes (3x, and at least 20): check once before writing it.
+      // Catches a mis-heard number ("13" heard as "300") before it reaches the distributor.
+      const usual = (this.plan.lines.find((l) => l.sku === sku) || {}).usual;
+      this.bigOk = this.bigOk || new Set();
+      if (!same && usual && qty > Math.max(3 * usual, 20) && !this.bigOk.has(sku + ':' + qty)) {
+        return this._askQ({ type: 'bigQty', sku, qty, usual }, 'bigQty', { name, qty, usual });
+      }
       const r = same ? { ok: true } : this.tools.set_line(sku, qty);
       if (r.ok) {
-        this.pending = this.pending && ['askQty', 'unitClarify', 'overStock', 'whichForQty', 'confirmPick', 'whichPack', 'whichProduct', 'checkHeard'].includes(this.pending.type) ? null : this.pending;
+        this.pending = this.pending && ['askQty', 'unitClarify', 'overStock', 'whichForQty', 'confirmPick', 'whichPack', 'whichProduct', 'checkHeard', 'bigQty'].includes(this.pending.type) ? null : this.pending;
+        this._unpark(sku);
         if (same) { /* nothing to say */ }
         else if (before) this._say('updated', { name, qty });                          // 10 -> 15 replaces (CS04)
         else if (added) added.push({ qty, name }); else this._say('added', { items: [{ qty, name }] });
@@ -404,21 +515,36 @@
       return this._askQ({ type: 'askQty', sku }, 'askQty', { name });
     }
 
-    // After something was added: next question is "anything else?".
-    _afterAdd() { this._ask({ type: 'anythingElse' }, 'anythingElse'); }
+    // After something was added: finish products still waiting from earlier, then "anything else?".
+    _afterAdd() {
+      if (this.queue.length) return this._drainQueue(new Set());
+      if (this._resumeParked()) return;
+      this._ask({ type: 'anythingElse' }, 'anythingElse');
+    }
 
-    // Retailer is done adding: offer the one cross-sell (if any, once), else read back.
+    /* The shopkeeper is done adding. Before reading back, like a good salesperson:
+     *   1. products they mentioned that still need an answer (size? how many?) — never dropped
+     *   2. ONE reminder from their own history: "last time you also took X, shall I add it?"
+     *   3. ONE cross-sell (CS14)
+     *   4. read back and ask to confirm */
     _wrapUp(declinedPitch) {
-      const cs = this.plan.crossSell;
       const T = this.tools;
+      if (this.queue.length) return this._drainQueue(new Set());
+      if (this.parked.length) { this._say('beforeClose'); return this._resumeParked(); }
       if (!T.state.cart.length) {
         if (declinedPitch) return this._ask({ type: 'order' }, 'askOrder');
         return this._end('notInterested', {}, 'no_order');
       }
-      if (cs && !this.crossSellDone && !T.state.cart.some((l) => l.sku === cs.sku) && T.check_stock(cs.sku).units >= cs.qty) {
-        this.crossSellDone = true;
-        return this._ask({ type: 'crossSell' }, 'crossSell', cs);                    // CS14
+      if (!this.remindDone && !declinedPitch && !this.pitchDeclined) {
+        const l = this._dueNotInCart()[0];
+        if (l) {
+          this.remindDone = true;
+          const qty = Math.min(l.repeatQty, T.check_stock(l.sku).units);
+          this.focus = l.sku;
+          if (qty >= 1) return this._ask({ type: 'remind', sku: l.sku, qty }, 'remind', { name: l.name, qty });
+        }
       }
+      if (this._offerCrossSell()) return;
       return this._readBack();
     }
 
@@ -443,7 +569,28 @@
       const yes = I.has('yes') && !I.has('no'), no = I.has('no') && !I.has('yes');
       switch (P.type) {
         case 'pitch':
-          if (no) { this._say('crossSellNo'); this._ask({ type: 'order' }, 'askOrder'); return true; }
+          if (no) { this.pitchDeclined = true; this.pending = null; this._say('crossSellNo'); this._ask({ type: 'order' }, 'askOrder'); return true; }
+          return false;
+        case 'bigQty':
+          if (yes || p.bareQty !== null) {
+            const qty = p.bareQty !== null ? p.bareQty : P.qty;
+            this.pending = null;
+            this.bigOk.add(P.sku + ':' + qty);          // they confirmed this number: do not ask again
+            this._setQty(P.sku, qty, I, true);
+            return true;
+          }
+          if (no) { this._ask({ type: 'askQty', sku: P.sku, usual: P.usual }, 'askQty', { name: this.cat.label(P.sku), usual: P.usual }); return true; }
+          return false;
+        case 'remind':
+          if (yes || p.bareQty !== null) {
+            this.pending = null;
+            const r = T.set_line(P.sku, p.bareQty !== null ? p.bareQty : P.qty);
+            if (r.ok) this._say('added', { items: [{ qty: r.after, name: this.cat.label(P.sku) }] });
+            else if (r.error === 'over_stock') return this._ask({ type: 'overStock', sku: P.sku, available: r.available, asked: p.bareQty }, 'overStock', { name: this.cat.label(P.sku), available: r.available, short: p.bareQty - r.available }), true;
+            this._wrapUp(false);
+            return true;
+          }
+          if (no || I.has('done') || I.has('notInterested')) { this.pending = null; this._say('crossSellNo'); this._wrapUp(false); return true; }
           return false;
         case 'askQty': case 'unitClarify': case 'whichForQty':
           if (p.bareQty !== null && p.bareUnit !== 'box') {
@@ -453,7 +600,7 @@
             this._setQty(sku, p.bareQty, I, true);
             return true;
           }
-          if (no && P.type === 'askQty') { this.pending = null; this._afterAdd(); return true; }
+          if ((no || (P.reasked && I.has('done'))) && P.type === 'askQty') { this.pending = null; I.has('done') ? this._wrapUp(false) : this._afterAdd(); return true; }
           return false;
         case 'whichPack': case 'whichProduct': case 'confirmPick': {
           let sku = null;
@@ -470,14 +617,17 @@
             if (t.some((w) => W.small.includes(w))) sku = opts[0];
             else if (t.some((w) => W.large.includes(w))) sku = opts[opts.length - 1];
           }
-          if (P.type === 'confirmPick' && no) { this._ask({ type: 'whichPack', options: opts, family: this._family(opts.map((s) => this.cat.product(s))), qty: P.qty, unit: P.unit }, 'whichPack', { family: this._family(opts.map((s) => this.cat.product(s))), sizes: opts.map((s) => this.cat.product(s).Pack_Size) }); return true; }
+          if (P.type === 'confirmPick' && no) { this.pending = null; this._ask({ type: 'whichPack', options: opts, family: this._family(opts.map((s) => this.cat.product(s))), qty: P.qty, unit: P.unit }, 'whichPack', { family: this._family(opts.map((s) => this.cat.product(s))), sizes: opts.map((s) => this.cat.product(s).Pack_Size) }); return true; }
+          // A re-asked question answered "no" / "leave it": drop that product.
+          if (!sku && P.reasked && (no || I.has('done'))) { this.pending = null; I.has('done') ? this._wrapUp(false) : this._afterAdd(); return true; }
           if (!sku) return false;
           this.pending = null;
           this.focus = sku;
+          this._unpark(sku);
           const added = [];
           const r = this._withSku(sku, P.qty, P.unit, I, added);
           if (added.length) this._say('added', { items: added });
-          if (r !== 'asked') { if (this.queue.length) return this._drainQueue(I), true; this._afterAdd(); }
+          if (r !== 'asked') { if (I.has('done') && !this.queue.length) this._wrapUp(false); else this._afterAdd(); }
           return true;
         }
         case 'overStock':
@@ -537,7 +687,8 @@
           if (no || I.has('done') || yes) { this._readBack(); return true; }
           return false;
         case 'anythingElse': case 'order':
-          if (yes && !p.items.length) { this._ask({ type: 'order' }, 'askOrder'); return true; }
+          // "yes" = "yes, I want more"; but "theek hai, itna hi" is "that's all" (handled below)
+          if (yes && !p.items.length && !I.has('done')) { this._ask({ type: 'order' }, 'askOrder'); return true; }
           return false;
         default:
           return false;
@@ -548,12 +699,12 @@
 
     _answerAbout(sku, I) {
       const name = this.cat.label(sku);
-      if (I.has('price')) { const pr = this.tools.get_price(sku); this._say('price', { name, price: pr.billing, mrp: pr.mrp }); }
+      if (I.has('price')) { const pr = this.tools.get_price(sku); this._say('price', { name, price: pr.billing, mrp: pr.mrp, margin: pr.mrp - pr.billing }); }
       if (I.has('stockQ')) {
         const s = this.tools.check_stock(sku);
         if (s.units <= 0) this._say('outOfStock', { name, alts: this.cat.substitutes(this.tools.dist, sku, 2).map((x) => this.cat.label(x)) });
         else if (s.status === 'Low' || s.units < 20) this._say('lowStock', { name, units: s.units });
-        else this._say('inStock', { name });
+        else if (!I.has('price')) this._say('inStock', { name });   // with a price answer, "available" goes without saying
       }
       if (I.has('sizes') && !I.has('price')) {
         const p = this.cat.product(sku);

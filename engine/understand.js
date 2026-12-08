@@ -296,6 +296,9 @@
       const prods = [];
       for (const m of ms.filter((x) => x.type === 'prod')) {
         const last = prods[prods.length - 1];
+        // "naariyal tel wala BADA dabba": a size word describes the product named before it, even a
+        // few words later. (On its own it would become a separate, unknown product.)
+        if (last && (m.field === 'large' || m.field === 'small')) { last.q[m.field] = m.value; last.end = Math.max(last.end, m.end); continue; }
         if (last && m.i - last.end <= 1 && !(m.field === 'brand' && last.q.brand && last.q.brand !== m.value)) {
           last.q[m.field] = m.value; last.end = m.end;
         } else prods.push({ i: m.i, end: m.end, q: { [m.field]: m.value } });
@@ -347,6 +350,12 @@
         }
         out.items.push({ q, qty, unit, matches, converted, text: tokens.slice(p.i, p.end).join(' ') });
       }
+    }
+    // "naariyal tel wala bada dabba ... , 6 piece": one product without a number, and a number said
+    // in PIECES elsewhere in the sentence -> that is its quantity (pieces win over the "dabba" word).
+    if (out.items.length === 1 && out.items[0].qty === null && out.bareQty !== null && out.bareUnit === 'piece' && !out.conditional) {
+      out.items[0].qty = out.bareQty; out.items[0].unit = 'piece';
+      out.bareQty = null; out.bareUnit = null;
     }
     // "20 Livon if discount, otherwise 10": the 10 may sit after a comma, away from the product.
     // With one product and no number of its own, the "otherwise" number is its quantity.

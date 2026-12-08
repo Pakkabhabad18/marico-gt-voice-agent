@@ -38,7 +38,7 @@
     dnc: ['do not call', "don't call", 'dont call', 'never call', 'stop calling', 'call mat karna', 'call mat karo', 'phone mat karna',
       'phone mat karo', 'dobara call mat', 'dobara phone mat', 'call band karo', 'remove my number', 'number hata do'],
     complaint: ['complaint', 'complain', 'shikayat', 'galat', 'wrong quantity', 'wrong item', 'wrong product', 'wrong order', 'damaged',
-      'broken', 'toota', 'tooti', 'tuta', 'tuti', 'phata', 'leak', 'leaking', 'expired', 'missing', 'kam aaya', 'kam aayi', 'kam aaye',
+      'broken', 'broke', 'toota', 'tooti', 'tuta', 'tuti', 'toot', 'toote', 'tut gaye', 'toot gaye', 'phata', 'phoota', 'phooti', 'leak', 'leaking', 'expired', 'missing', 'kam aaya', 'kam aayi', 'kam aaye',
       'short aaya', 'short supply', 'less quantity', 'came short', 'was short', 'pieces short', 'problem', 'issue', 'galti',
       'kharab', 'late delivery', 'delivery nahi aayi', 'nahi pahuncha'],
     discount: ['discount', 'chhoot', 'chhut', 'scheme', 'offer do', 'extra margin', 'margin badhao', 'rate kam', 'kam karo', 'sasta',
@@ -74,6 +74,20 @@
     repeat: ['repeat', 'say again', 'say that again', 'dobara bolo', 'phir se bolo', 'fir se bolo', 'kya bola', 'kya kaha', 'samjha nahi',
       'samajh nahi aaya', 'pardon', 'sorry what', 'again please'],
     greeting: ['hello', 'hi', 'namaste', 'namaskar', 'vanakkam', 'hallo'],
+    // Sales questions a shopkeeper asks a good salesperson (answered from their own purchase history):
+    // "what should I take?" -> what is due now
+    advice: ['kya lena chahiye', 'kya kya lena', 'kya mangau', 'kya mangaun', 'kya mangwau', 'kya order karu', 'kya order karun',
+      'what should i order', 'what should i buy', 'what should i take', 'what do you suggest', 'what do you recommend', 'suggest karo',
+      'suggest kijiye', 'recommend', 'aap batao', 'aap bataiye', 'aap hi batao', 'mere liye kya', 'kya chahiye mujhe', 'kya khatam',
+      'kya bhejna chahiye', 'what is due', 'kya due hai'],
+    // "what did I buy last time?" -> their last order
+    history: ['pichli baar kya', 'pichhli baar kya', 'last time kya', 'what did i buy', 'what did i order', 'what did i take', 'my last order',
+      'last order kya', 'kya liya tha', 'kya mangaya tha', 'kya manga tha', 'kya liya the', 'previous order', 'pichla order', 'pichhla order',
+      'last time what', 'what i bought', 'mera last order'],
+    // "what else do you have?" -> the brands, then one product picked for this shop
+    catalog: ['aur kya hai', 'kya kya hai', 'naya kya', 'kya naya', 'kuch naya', 'naya hai', 'new product', 'new products', 'what products', 'which products',
+      'what else do you have', 'what do you have', 'products batao', 'kaun kaun se', 'kaunse product', 'what is new', "what's new", 'whats new',
+      'aur kya milega', 'kya kya milta'],
     // "else" in a conditional quantity: "rate kam karoge toh 20, warna 10"
     otherwise: ['warna', 'varna', 'nahi to', 'nahi toh', 'otherwise', 'else', 'or else'],
   };

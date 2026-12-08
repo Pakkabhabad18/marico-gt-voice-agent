@@ -31,6 +31,9 @@ const pick = (a) => a[Math.floor(rand() * a.length)];
 
 const POOL = [
   'haan', 'yes', 'no', 'nahi', 'bas', "that's all", 'haan confirm karo', 'jo bola wahi bhej do', 'same as last time',
+  'kya lena chahiye mujhe?', 'pichli baar kya liya tha?', 'aur kya hai aapke paas?', 'saffola gold 5 litre 300 bhej do',
+  'last week 2 bottle toot ke aaye the', 'saffola ka price kya hai?', 'margin kitna milega?', 'make parachute 15',
+  'send 10 Parachute 100ml and 2 dozen Livon', 'parachute bada wala 3', 'aap bataiye kya bhejna chahiye',
   'Parachute 500 ml 10 piece', 'parachute 500 ml 99999', 'saffola gold 1 litre 5', 'livon 3', 'set wet gel 20',
   'make it 15', '20', '0', '-4', '2 box parachute', 'parachute small bottle', 'the big one', '500 wala', 'dozen',
   'nihar remove karo', 'cancel the order', 'kitne ka hai', 'stock hai kya', 'total kitna hua', 'delivery kab',
