@@ -111,7 +111,7 @@
       thanks: () => `You are welcome!`,
       offTopic: () => `Sorry, I can only help with your Marico order on this call.`,
       notUnderstood: () => `Sorry, I didn't catch that. Could you say it again?`,
-      switched: () => `Sure, I will speak in English.`,
+      switched: (p) => `Sure, I will speak in ${(p && p.langName) || 'English'}.`,
       goodbye: () => `Thank you, have a good day!`,
       filler: () => `One moment please.`,
     },

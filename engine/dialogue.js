@@ -160,7 +160,7 @@
       // 0. Language switch: answer in the new language from this turn on, keep everything else (CS05).
       if (p.switchTo && this.packs[p.switchTo] && p.switchTo !== this.lang) {
         this.lang = p.switchTo;
-        this._say('switched');
+        this._say('switched', { langName: this.pack().name });  // English meaning names the new language
         const onlySwitch = !p.items.length && p.bareQty === null && [...I].every((k) => ['yes', 'greeting', 'thanks'].includes(k));
         if (onlySwitch && !I.has('yes')) { this._reask(); return; }
       }
@@ -232,7 +232,8 @@
       // 6. "Same as last time" / "send what you suggested" / "yes" to the opening offer.
       const acceptPitch = I.has('acceptSuggestion') || I.has('sameAsLast') || (pend === 'pitch' && I.has('yes') && !I.has('no') && !I.has('vague') && !p.items.length && p.bareQty === null);
       if (acceptPitch && (pend === 'pitch' || I.has('sameAsLast') || I.has('acceptSuggestion'))) {
-        const src = I.has('sameAsLast') ? this.plan.pitch.map((l) => ({ sku: l.sku, qty: l.last }))
+        // "what you suggested" wins over "same as last time" if a sentence somehow has both
+        const src = I.has('sameAsLast') && !I.has('acceptSuggestion') ? this.plan.pitch.map((l) => ({ sku: l.sku, qty: l.last }))
           : (this.pending && this.pending.items) || this.plan.pitch.map((l) => ({ sku: l.sku, qty: l.suggested }));
         this.pending = null;
         this._addMany(src);

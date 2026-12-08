@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<!--
+  index.html — the call screen (the only page; GitHub Pages serves it as the live link).
+
+  Three columns:
+    left   = today's call list (who to call first, and why)
+    middle = the call itself (transcript, with the English meaning under every agent line)
+    right  = the order as it is being built, the tool log, and the end-of-call summary
+
+  No build step: the scripts below are loaded in order and each one adds itself to window.GT.
+  The ?v= number on each file makes browsers fetch the new copy after every deploy.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GT Voice Agent — kirana order calls in 10 languages</title>
+  <link rel="stylesheet" href="style.css?v=1">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <strong>GT Voice Agent</strong>
+      <span class="sub">AI telecalling for kirana orders · 10 Indian languages</span>
+    </div>
+    <div class="controls">
+      <!-- Rules = word lists only, works with no keys. LLM = the AI model understands. Auto = rules first, AI when rules are unsure. -->
+      <div class="seg" id="modeSeg" role="radiogroup" aria-label="Understanding mode">
+        <button data-mode="auto" role="radio">Auto</button>
+        <button data-mode="rules" role="radio">Rules</button>
+        <button data-mode="llm" role="radio">LLM</button>
+      </div>
+      <label class="toggle" title="Speak the agent's lines aloud"><input type="checkbox" id="speakToggle" checked> Voice</label>
+      <span class="status" id="aiStatus" title="Is the AI server reachable?">AI: checking…</span>
+    </div>
+  </header>
+
+  <main class="grid">
+    <!-- LEFT: call list -->
+    <section class="panel list" aria-label="Call list">
+      <div class="panel-head">
+        <h2>Today's calls</h2>
+        <input id="search" type="search" placeholder="Search shop, city, language">
+      </div>
+      <ol id="callList" class="calls"></ol>
+    </section>
+
+    <!-- MIDDLE: the call -->
+    <section class="panel call" aria-label="Call">
+      <div id="precall" class="precall"></div>
+
+      <div class="call-bar">
+        <label>Language
+          <select id="langSelect"></select>
+        </label>
+        <span class="lang-now" id="langNow" title="Language the agent is speaking right now"></span>
+        <span class="spacer"></span>
+        <button id="startBtn" class="primary">Start call</button>
+        <button id="endBtn" class="ghost" disabled>Hang up</button>
+      </div>
+
+      <div id="transcript" class="transcript" aria-live="polite">
+        <p class="hint">Pick a shop on the left and press <b>Start call</b>. You play the shopkeeper: type, tap a sample reply, or press the mic and speak.</p>
+      </div>
+
+      <div id="samples" class="samples" aria-label="Sample replies"></div>
+
+      <form id="say" class="say" autocomplete="off">
+        <button type="button" id="micBtn" class="mic" title="Speak (hold the conversation in your language)" disabled>🎤</button>
+        <input id="input" placeholder="Reply as the shopkeeper…" disabled>
+        <button id="sendBtn" class="primary" disabled>Send</button>
+      </form>
+    </section>
+
+    <!-- RIGHT: order, tools, summary -->
+    <section class="panel side" aria-label="Order">
+      <h2>Order <span id="orderState" class="pill">no call</span></h2>
+      <table class="order">
+        <thead><tr><th>Product</th><th class="n">Qty</th><th class="n">Rs</th></tr></thead>
+        <tbody id="orderBody"></tbody>
+        <tfoot><tr><td>Total</td><td></td><td class="n" id="orderTotal">0</td></tr></tfoot>
+      </table>
+
+      <details open>
+        <summary>Tool log <small>(every action the agent took, with the result)</small></summary>
+        <ol id="toolLog" class="tools"></ol>
+      </details>
+
+      <details id="summaryBox">
+        <summary>Call summary <small>(what goes to the order system / CRM)</small></summary>
+        <pre id="summary">The summary appears when the call ends.</pre>
+      </details>
+    </section>
+  </main>
+
+  <!-- Data first, then the engine, then the language files, then the screen. -->
+  <script src="data/data.js?v=1"></script>
+  <script src="engine/catalog.js?v=1"></script>
+  <script src="engine/planner.js?v=1"></script>
+  <script src="engine/tools.js?v=1"></script>
+  <script src="engine/understand.js?v=1"></script>
+  <script src="engine/dialogue.js?v=1"></script>
+  <script src="lang/common.js?v=1"></script>
+  <script src="lang/en.js?v=1"></script>
+  <script src="lang/hi.js?v=1"></script>
+  <script src="lang/ta.js?v=1"></script>
+  <script src="lang/te.js?v=1"></script>
+  <script src="lang/kn.js?v=1"></script>
+  <script src="lang/ml.js?v=1"></script>
+  <script src="lang/mr.js?v=1"></script>
+  <script src="lang/gu.js?v=1"></script>
+  <script src="lang/bn.js?v=1"></script>
+  <script src="lang/or.js?v=1"></script>
+  <script src="lang/as.js?v=1"></script>
+  <script src="app.js?v=1"></script>
+</body>
+</html>
