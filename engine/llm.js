@@ -38,6 +38,7 @@
     advice: 'asks what they should order / what is due / for a suggestion', history: 'asks what they bought last time',
     catalog: 'asks what products we have', whatsNew: 'asks what is new / any new product',
     areaBest: 'asks what sells most in their area / what other shops buy',
+    placeOrder: 'asks to confirm / place / finalise the order now ("confirm kar do")',
     noMoney: 'short of money or sales are slow right now',
   };
   const LANGS = ['en', 'hi', 'ta', 'te', 'kn', 'ml', 'mr', 'gu', 'bn', 'or', 'as'];

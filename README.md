@@ -198,7 +198,7 @@ node tests/run_tests.js
 node tests/stress_test.js 2000
 ```
 
-- `run_tests.js` runs **134 checks**:
+- `run_tests.js` runs **137 checks**:
   - the planner's numbers against the data;
   - understanding in all 10 Indian languages;
   - all 19 workbook scenarios (CS01–CS19), with the checks taken from each scenario's pass criteria;

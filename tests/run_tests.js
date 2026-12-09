@@ -240,6 +240,16 @@ section('7. Sales behaviour (talks like a salesperson, from the shop\'s own hist
   check('"I\'ll think and tell you" -> callback, no order', r.c.ended && r.sum.callback && !r.sum.order, r.last.en);
   r = call('R042', ['haan', 'parachute ka margin kitna hai']);
   check('margin of a brand -> the pack this shop buys, with its margin', /Parachute 500 ml is \d+ rupees per piece .* earn \d+ rupees/.test(r.last.en), r.last.en);
+  // "Confirm kar dijiye" after "which products?" (the brief's sample, word for word): finish the order, don't ask again
+  r = call('R042', ['Haan bataiye. Parachute ka stock thoda kam hai.', '500 ml ke 15 aur 200 ml ke 10 de dijiye', 'Haan, 10 litre bhej dena', 'Haan, confirm kar dijiye', 'CLOSE']);
+  check('"Haan, confirm kar dijiye" with an order taken -> closes and places it (not "which products?" again)',
+    !/Which products/.test(r.turns[4].en) && r.sum.outcome === 'order_placed' && lines(r.sum) === '10xP002 15xP001', r.said);
+  r = call('R042', ['haan', 'nahi', 'confirm kar do']);
+  check('"confirm kar do" with nothing ordered -> asks what to send (call not ended)', !r.c.ended && r.c.pending.type === 'order', r.last.en);
+  const CONFIRM = { hi: 'ऑर्डर कन्फर्म कर दीजिए', mr: 'ऑर्डर कन्फर्म करा', ta: 'ஆர்டர் கன்பார்ம் பண்ணுங்க', te: 'ఆర్డర్ కన్ఫర్మ్ చేయండి', kn: 'ಆರ್ಡರ್ ಕನ್ಫರ್ಮ್ ಮಾಡಿ',
+    ml: 'ഓർഡർ കൺഫേം ചെയ്യൂ', gu: 'ઓર્ડર કન્ફર્મ કરો', bn: 'অর্ডার কনফার্ম করুন', or: 'ଅର୍ଡର କନଫର୍ମ କରନ୍ତୁ', as: 'অৰ্ডাৰ কনফাৰ্ম কৰক' };
+  const notConfirm = Object.entries(CONFIRM).filter(([l, t]) => !parse(t, l).intents.has('placeOrder')).map(([l, t]) => l + ': ' + t);
+  check('"confirm the order" understood in all 10 Indian languages', !notConfirm.length, notConfirm.join(' / '));
   // "What sells here?" / "anything new?" / "no money" in each language's own script
   const ASK = { ta: ['இந்த ஏரியால என்ன நல்லா விக்குது?', 'புதுசா ஏதாவது வந்திருக்கா?', 'இப்போ காசு இல்ல'],
     te: ['మా ఏరియాలో ఏది బాగా అమ్ముడు అవుతుంది?', 'కొత్తది ఏమైనా వచ్చిందా?', 'ఇప్పుడు డబ్బులు లేవు'],

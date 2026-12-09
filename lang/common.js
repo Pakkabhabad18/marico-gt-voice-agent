@@ -107,6 +107,8 @@
     noMoney: ['paise nahi', 'paisa nahi', 'paise nahin', 'paisa nahin', 'cash nahi', 'paise ki dikkat', 'paise kam', 'budget nahi', 'no money', 'no cash',
       'sale nahi', 'bikri nahi', 'bikri kam', 'dhandha kam', 'dhandha manda', 'dhanda manda', 'mandi hai', 'business slow', 'sales slow', 'sales are slow',
       'maal nahi bik', 'nahi bik raha', 'nahi bikta', 'not selling'],
+    // "Confirm kar do" / "place the order": the shopkeeper wants the order finished (not "yes, more").
+    placeOrder: ['confirm', 'confirmed', 'place the order', 'place order', 'book the order', 'order pakka', 'pakka kar', 'final kar'],
     // "else" in a conditional quantity: "rate kam karoge toh 20, warna 10"
     otherwise: ['warna', 'varna', 'nahi to', 'nahi toh', 'otherwise', 'else', 'or else'],
   };

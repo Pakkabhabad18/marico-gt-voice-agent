@@ -27,6 +27,7 @@
         yes: ['അതെ', 'ശരി', 'ഓക്കേ', 'ആയിക്കോട്ടെ', 'അയയ്ക്കൂ', 'അയച്ചോളൂ', 'പറഞ്ഞോളൂ', 'സംസാരിക്കുന്നു', 'athe', 'sheri', 'shari', 'ayakku', 'ayachollu', 'paranjolu'],
         no: ['ഇല്ല', 'വേണ്ട', 'അല്ല', 'venda', 'alla'],
         done: ['അത്രേ ഉള്ളൂ', 'മതി', 'വേറെ ഒന്നും വേണ്ട', 'athre ullu', 'mathi', 'vere onnum venda'],
+        placeOrder: ['കൺഫേം', 'കൺഫർമ്', 'ഉറപ്പിക്കൂ'],
         busy: ['ബിസി', 'പിന്നെ വിളിക്കൂ', 'സമയമില്ല', 'pinne vilikku', 'samayamilla'],
         notInterested: ['ഒന്നും വേണ്ട', 'ഓർഡർ വേണ്ട', 'onnum venda', 'order venda'],
         stockedUp: ['സ്റ്റോക്ക് ഉണ്ട്', 'സാധനം ഉണ്ട്', 'stock undu', 'sadhanam undu'],

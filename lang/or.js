@@ -27,6 +27,7 @@
         yes: ['ହଁ', 'ହଁ ଆଜ୍ଞା', 'ଆଜ୍ଞା', 'ଠିକ୍ ଅଛି', 'ଠିକ ଅଛି', 'ପଠାଇ ଦିଅନ୍ତୁ', 'ପଠାନ୍ତୁ', 'କୁହନ୍ତୁ', 'କହୁଛି', 'han', 'hau', 'agyan', 'thik achi', 'pathei dia', 'pathantu', 'kuhantu'],
         no: ['ନାହିଁ', 'ନା', 'ଦରକାର ନାହିଁ', 'nahin', 'darkar nahi'],
         done: ['ବାସ୍', 'ଏତିକି', 'ଆଉ କିଛି ନାହିଁ', 'etiki', 'au kichhi nahin', 'au kichi nahi'],
+        placeOrder: ['କନଫର୍ମ', 'କନଫାର୍ମ', 'ଅର୍ଡର ପକ୍କା'],
         busy: ['ବ୍ୟସ୍ତ', 'ପରେ ଫୋନ୍ କରନ୍ତୁ', 'ପରେ କଲ୍ କରନ୍ତୁ', 'ସମୟ ନାହିଁ', 'pare phone karantu', 'samay nahi'],
         notInterested: ['କିଛି ଦରକାର ନାହିଁ', 'ଅର୍ଡର ନାହିଁ', 'kichhi darkar nahi', 'order nahi'],
         stockedUp: ['ଷ୍ଟକ୍ ଅଛି', 'ମାଲ ଅଛି', 'stock achi', 'maal achi'],

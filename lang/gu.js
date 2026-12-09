@@ -27,6 +27,7 @@
         yes: ['હા', 'હાં', 'જી', 'બરાબર', 'ઠીક છે', 'ચાલશે', 'મોકલી દો', 'મોકલો', 'નાખી દો', 'બોલો', 'હા બોલું છું', 'barabar', 'chalshe', 'mokli do', 'moklo', 'nakhi do', 'bolo'],
         no: ['ના', 'નહીં', 'નથી', 'નથી જોઈતું', 'nathi'],
         done: ['બસ', 'બસ આટલું', 'આટલું જ', 'બીજું કંઈ નહીં', 'aatlu j', 'bas aatlu', 'biju kai nahi'],
+        placeOrder: ['કન્ફર્મ', 'કંફર્મ', 'ઓર્ડર પાક્કો', 'પાક્કો કરો'],
         busy: ['બીઝી', 'પછી ફોન કરજો', 'પછી કોલ કરજો', 'સમય નથી', 'pachhi phone karjo', 'pachi call karjo', 'samay nathi'],
         notInterested: ['કંઈ નથી જોઈતું', 'ઓર્ડર નથી', 'kai nathi joitu', 'order nathi'],
         stockedUp: ['સ્ટોક છે', 'માલ પડ્યો છે', 'stock chhe', 'maal padyo chhe'],

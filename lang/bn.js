@@ -28,6 +28,7 @@
         yes: ['হ্যাঁ', 'হ্যা', 'হাঁ', 'ঠিক আছে', 'আচ্ছা', 'পাঠিয়ে দিন', 'পাঠান', 'দিয়ে দিন', 'বলুন', 'বলছি', 'hyan', 'hya', 'thik ache', 'accha', 'pathiye din', 'diye din', 'bolun'],
         no: ['না', 'নাহ', 'লাগবে না', 'চাই না', 'lagbe na', 'chai na'],
         done: ['ব্যাস', 'এইটুকুই', 'আর কিছু না', 'আর কিছু লাগবে না', 'ব্যস', 'ar kichu na', 'ar kichu lagbe na', 'eituku'],
+        placeOrder: ['কনফার্ম', 'অর্ডার পাকা'],
         busy: ['ব্যস্ত', 'পরে ফোন করুন', 'পরে কল করুন', 'সময় নেই', 'pore phone korun', 'pore call korun', 'somoy nei'],
         notInterested: ['কিছু লাগবে না', 'অর্ডার লাগবে না', 'kichu lagbe na', 'order lagbe na'],
         stockedUp: ['স্টক আছে', 'মাল আছে', 'stock ache', 'maal ache'],

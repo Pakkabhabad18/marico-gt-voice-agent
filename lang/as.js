@@ -28,6 +28,7 @@
         yes: ['হয়', 'হয় হয়', 'হ', 'বাৰু', 'ঠিক আছে', 'পঠিয়াই দিয়ক', 'পঠিয়াওক', 'দিয়ক', 'কওক', 'কৈছোঁ', 'hoi', 'hoy', 'baru', 'thik ase', 'pothai diyok', 'diyok', 'kok'],
         no: ['নহয়', 'নালাগে', 'নাই', 'nohoi', 'nalage', 'nai'],
         done: ['ইমানেই', 'হ\'ল', 'আৰু একো নালাগে', 'imanei', 'aru eku nalage'],
+        placeOrder: ['কনফাৰ্ম', 'কনফার্ম', 'অৰ্ডাৰ পকা'],
         busy: ['ব্যস্ত', 'পিছত ফোন কৰক', 'পিছত কল কৰক', 'সময় নাই', 'pisot phone korok', 'somoy nai'],
         notInterested: ['একো নালাগে', 'অৰ্ডাৰ নালাগে', 'eku nalage', 'order nalage'],
         stockedUp: ['ষ্টক আছে', 'মাল আছে', 'stock ase', 'maal ase'],

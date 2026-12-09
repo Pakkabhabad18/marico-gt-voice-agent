@@ -28,6 +28,7 @@
         yes: ['ஆமா', 'ஆமாம்', 'சரி', 'ஓகே', 'அனுப்புங்க', 'போடுங்க', 'பேசுறேன்', 'சொல்லுங்க', 'aama', 'aamaa', 'aamam', 'sari', 'seri', 'anuppunga', 'podunga', 'sollunga', 'pesuren'],
         no: ['இல்ல', 'இல்லை', 'வேண்டாம்', 'வேணாம்', 'illa', 'illai', 'vendam', 'venam vendam', 'venaam'],
         done: ['அவ்வளவு தான்', 'அவ்ளோ தான்', 'போதும்', 'வேற ஒன்னும் வேண்டாம்', 'avlo dhaan', 'avlo than', 'podhum', 'pothum', 'vera onnum vendam'],
+        placeOrder: ['கன்பார்ம்', 'கன்ஃபார்ம்', 'உறுதி பண்ணுங்க'],
         busy: ['பிஸி', 'பிறகு கூப்பிடுங்க', 'அப்புறம் கூப்பிடுங்க', 'நேரம் இல்ல', 'அப்புறம் பேசலாம்', 'appuram koopdunga', 'apram call', 'neram illa'],
         notInterested: ['எதுவும் வேண்டாம்', 'ஆர்டர் வேண்டாம்', 'ஒன்னும் வேண்டாம்', 'edhuvum vendam', 'onnum vendam', 'order vendam'],
         stockedUp: ['ஸ்டாக் இருக்கு', 'சரக்கு இருக்கு', 'stock irukku', 'sarakku irukku'],

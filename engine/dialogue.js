@@ -329,6 +329,10 @@
     _handle(p, text, opts) {
       const I = p.intents, T = this.tools;
       if (I.has('needsStock')) I.delete('stockQ');        // "stock kam hai" = they need it, not "do you have it?"
+      // "Haan, confirm kar dijiye" = "that's all, place it", not "yes, I want more". With an order taken it
+      // closes like "bas" (any open product question first, then the read-back, which still needs its own yes).
+      // With nothing ordered yet it changes nothing: the agent asks what to send.
+      if (I.has('placeOrder') && T.state.cart.length && !p.items.length && p.bareQty === null && !I.has('no') && !I.has('price')) I.add('done');
       const pend = this.pending ? this.pending.type : null;
 
       // 0. Language switch: answer in the new language from this turn on, keep everything else (CS05).

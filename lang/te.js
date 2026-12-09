@@ -27,6 +27,7 @@
         yes: ['అవును', 'ఔను', 'సరే', 'ఓకే', 'పంపండి', 'పెట్టండి', 'చెప్పండి', 'మాట్లాడుతున్నాను', 'avunu', 'sare', 'pampandi', 'pettandi', 'cheppandi'],
         no: ['లేదు', 'వద్దు', 'కాదు', 'ledu', 'vaddu', 'kaadu'],
         done: ['అంతే', 'చాలు', 'ఇంకేమీ వద్దు', 'anthe', 'chaalu', 'inkemi vaddu'],
+        placeOrder: ['కన్ఫర్మ్', 'కన్ఫామ్', 'ఖాయం చేయండి'],
         busy: ['బిజీ', 'తర్వాత కాల్ చేయండి', 'తర్వాత మాట్లాడదాం', 'టైం లేదు', 'taruvata call', 'tarvata call', 'time ledu'],
         notInterested: ['ఏమీ వద్దు', 'ఆర్డర్ వద్దు', 'emi vaddu', 'order vaddu'],
         stockedUp: ['స్టాక్ ఉంది', 'సరుకు ఉంది', 'stock undi', 'saruku undi'],

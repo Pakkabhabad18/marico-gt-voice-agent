@@ -27,6 +27,7 @@
         yes: ['ಹೌದು', 'ಸರಿ', 'ಓಕೆ', 'ಆಯ್ತು', 'ಕಳಿಸಿ', 'ಕಳುಹಿಸಿ', 'ಹಾಕಿ', 'ಹೇಳಿ', 'houdu', 'howdu', 'aaytu', 'aytu', 'kalisi', 'haaki', 'heli'],
         no: ['ಇಲ್ಲ', 'ಬೇಡ', 'illa', 'beda'],
         done: ['ಅಷ್ಟೇ', 'ಸಾಕು', 'ಬೇರೆ ಏನೂ ಬೇಡ', 'ashte', 'saaku', 'saku', 'bere enu beda'],
+        placeOrder: ['ಕನ್ಫರ್ಮ್', 'ಕನ್ಫಾರ್ಮ್', 'ಖಚಿತ ಮಾಡಿ'],
         busy: ['ಬಿಸಿ', 'ಆಮೇಲೆ ಕಾಲ್ ಮಾಡಿ', 'ಟೈಮ್ ಇಲ್ಲ', 'aamele call', 'amele call', 'time illa'],
         notInterested: ['ಏನೂ ಬೇಡ', 'ಆರ್ಡರ್ ಬೇಡ', 'enu beda', 'order beda'],
         stockedUp: ['ಸ್ಟಾಕ್ ಇದೆ', 'ಮಾಲು ಇದೆ', 'stock ide', 'maalu ide'],
