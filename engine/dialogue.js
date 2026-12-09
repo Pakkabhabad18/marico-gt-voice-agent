@@ -39,6 +39,7 @@
       this.cat = o.catalog;
       this.common = o.common;
       this.packs = o.packs;                                   // { en: {...}, hi: {...}, ... }
+      this.planner = o.planner;
       this.plan = o.planner.plan(o.retailerId);
       this.r = this.plan.retailer;
       this.tools = new Tools(o.catalog, o.retailerId, { now: o.now });
@@ -49,6 +50,7 @@
       this.queue = [];              // more products from the same sentence, handled after the current question
       this.crossSellDone = false;   // one cross-sell per call, never repeated
       this.remindDone = false;      // one "last time you also took X" reminder per call
+      this.declined = new Set();    // products the shopkeeper said no to in this call: never offered again
       this.closing = false;         // the shopkeeper said "that's all": after open questions, close (no "anything else?")
       this.parked = [];             // product questions left open while the shopkeeper talked about something else
       this.ended = false;
@@ -149,6 +151,7 @@
         case 'askQty': return this._say('askQty', { name, usual: p.usual });
         case 'whichPack': return this._say('whichPack', { family: p.family, sizes: p.options.map((s) => this.cat.product(s).Pack_Size), qty: p.qty });
         case 'remind': return this._say('remind', { name, qty: p.qty });
+        case 'suggest': return this._say(p.say[0], p.say[1]);
         case 'bigQty': return this._say('bigQty', { name, qty: p.qty, usual: p.usual });
         case 'whichProduct': return this._say('whichProduct', { names: p.options.map((s) => this.cat.label(s)) });
         case 'confirmPick': return this._say(p.large ? 'confirmPickLarge' : 'confirmPick', { name });
@@ -226,6 +229,48 @@
       return true;
     }
 
+    /* "What sells most around here?" -> what the other shops in this city buy most (Purchase_History),
+     * then the best of those this shop does not keep yet, as a small first lot. */
+    _areaBest() {
+      const a = this.planner.area(this.r.Retailer_ID);
+      if (!a.peers || !a.top.length) return this._catalogue();
+      const gap = a.gaps.find((g) => !this.declined.has(g.sku) && !this.tools.state.cart.some((l) => l.sku === g.sku)) || null;
+      this._say('areaBest', { place: a.place, peers: a.peers, items: a.top.map((t) => ({ name: t.name, qty: t.shops })) });
+      if (!gap) return this._reask();
+      this.tools.check_stock(gap.sku);
+      return this._suggest(gap.sku, gap.qty, 'areaGap', { name: gap.name, qty: gap.qty, shops: gap.shops });
+    }
+
+    /* "Anything new?" -> products shops of the same type buy and this shop has never stocked (no launch
+     * data exists, so the agent says what it really knows). */
+    _whatsNew() {
+      const first = this.planner.newForShop(this.r.Retailer_ID)
+        .find((x) => !this.declined.has(x.sku) && !this.tools.state.cart.some((l) => l.sku === x.sku));
+      if (!first) return this._catalogue();
+      this.tools.check_stock(first.sku);
+      return this._suggest(first.sku, first.qty, 'whatsNew', { name: first.name, qty: first.qty, share: first.share, outletType: first.outletType });
+    }
+
+    // Offer one product with a quantity ("shall I add 5 to try?"); yes adds it, no is remembered.
+    _suggest(sku, qty, key, params, extra) {
+      this.focus = sku;
+      return this._ask(Object.assign({ type: 'suggest', sku, qty, say: [key, params] }, extra || {}), key, params);
+    }
+
+    // Packs of the product being discussed, for sizes said without a product name.
+    _sizesInFocus(list) {
+      const P = this.pending || {};
+      const seed = (P.options && P.options.length && P.options) || (P.sku && [P.sku]) || (this.focus && [this.focus]) || [];
+      const names = new Set(seed.map((x) => this.cat.product(x).Product_Name));
+      const fam = this.cat.products.filter((x) => names.has(x.Product_Name));
+      const out = [];
+      for (const z of list || []) {
+        const hit = fam.find((x) => x.pack.base === z.base && x.pack.kind === z.kind);
+        if (hit) out.push({ q: { size: { base: z.base, kind: z.kind } }, qty: z.qty, unit: z.unit, matches: [hit], converted: null, text: '' });
+      }
+      return out;
+    }
+
     // ---------- main entry ----------
 
     /* respond(text, opts)
@@ -279,6 +324,7 @@
 
     _handle(p, text, opts) {
       const I = p.intents, T = this.tools;
+      if (I.has('needsStock')) I.delete('stockQ');        // "stock kam hai" = they need it, not "do you have it?"
       const pend = this.pending ? this.pending.type : null;
 
       // 0. Language switch: answer in the new language from this turn on, keep everything else (CS05).
@@ -358,6 +404,20 @@
         if (items.length) return this._ask({ type: 'checkHeard', items }, 'checkHeard', { items: items.map((i) => ({ qty: i.qty, name: this.cat.label(i.sku) })) });
       }
 
+      // 4b. Money or sales are tight ("paise nahi hai", "dhandha manda hai"): noted for the sales team,
+      // and ONE smaller lot is offered (the item that runs out first, half the usual quantity).
+      if (I.has('noMoney') && !p.items.length && p.bareQty === null) {
+        T.log_insight(text, 'cash_or_slow_sales');
+        if (!this.smallOffered && !T.state.cart.length) {
+          this.smallOffered = true;
+          const l = this.plan.pitch.concat(this.plan.remind)[0];
+          const qty = l ? Math.min(T.check_stock(l.sku).units, Math.max(1, Math.round(l.repeatQty / 2))) : 0;
+          if (qty >= 1) return this._suggest(l.sku, qty, 'smallerOrder', { name: l.name, qty, value: qty * l.price }, { endIfNo: true });
+        }
+        if (T.state.cart.length) return this._readBack();
+        return this._end('notInterested', {}, 'no_order');
+      }
+
       // 5. Cancel / not interested / stocked up.
       if (I.has('cancelOrder')) { if (T.state.cart.length) T.clear_cart(); this._say('cancelled'); return this._ask({ type: 'order' }, 'anythingElse'); }
       if ((I.has('notInterested') || I.has('stockedUp')) && !p.items.length && p.bareQty === null) {
@@ -384,9 +444,21 @@
 
       // 6b. Sales questions: "what should I take?", "what did I buy last time?", "what else do you have?"
       if (!p.items.length && p.bareQty === null) {
+        if (I.has('areaBest')) return this._areaBest();          // "what sells most around here?"
+        if (I.has('whatsNew') && !I.has('done')) return this._whatsNew();   // "anything new?"
         if (I.has('history')) return this._lastOrder();
         if (I.has('advice')) return this._advise();
         if (I.has('catalog') && !I.has('done')) return this._catalogue();
+      }
+
+      // 6c. "500 ml ke 15 aur 200 ml ke 10" with no product named: packs of the product being discussed.
+      if (!p.items.length && (p.sizeQtys || []).some((z) => z.qty !== null)) {
+        const items = this._sizesInFocus(p.sizeQtys);
+        if (items.length) {
+          if (this.pending && CLARIFY.includes(this.pending.type)) this.pending = null;
+          p.items = items;
+          p.bareQty = null;
+        }
       }
 
       // 7. Products mentioned in this sentence. Products still waiting from an earlier sentence
@@ -505,12 +577,34 @@
             return this._reaskOrDone();
           }
         }
+        // "Parachute ka stock kam hai": a salesperson does not list the sizes, they say what this shop
+        // took last time ("500 ml 12 and 200 ml 8") and ask how many this time.
+        if (sameName && it.qty === null && !I.has('remove') && !I.has('price') && !I.has('stockQ') && !I.has('sizes')) {
+          const hist = m.map((x) => this.plan.lines.find((l) => l.sku === x.SKU_ID)).filter((l) => l && l.last > 0);
+          const ids = m.map((x) => x.SKU_ID);
+          if (hist.length === 1) {
+            this.focus = hist[0].sku;
+            return this._askQ({ type: 'askQty', sku: hist[0].sku, usual: hist[0].usual, options: ids }, 'familyLast', { items: [{ name: hist[0].name, qty: hist[0].last }] });
+          }
+          if (hist.length > 1) return this._askQ({ type: 'whichPack', options: ids, family: fam, qty: null, unit: null }, 'familyLast', { items: hist.map((l) => ({ name: l.name, qty: l.last })) });
+        }
         if (sameName) return this._askQ({ type: 'whichPack', options: m.map((x) => x.SKU_ID), family: fam, qty: it.qty, unit: it.unit }, 'whichPack', { family: fam, sizes: m.map((x) => x.Pack_Size), qty: it.qty });
         return this._askQ({ type: 'whichProduct', options: m.map((x) => x.SKU_ID), qty: it.qty, unit: it.unit }, 'whichProduct', { names: m.map((x) => this.cat.label(x.SKU_ID)) });
       }
-      const sku = m[0].SKU_ID;
+      let sku = m[0].SKU_ID, qty = it.qty;
+      // "Saffola Gold 10 litre" = ten 1-litre packs (workbook rule). If the distributor cannot supply
+      // that, another pack of the same product that makes the same volume (2 x 5 litre) is used.
+      if (it.converted && qty && this.cat.stockFor(this.tools.dist, sku).units < qty) {
+        const vol = qty * m[0].pack.base;
+        const fit = this.cat.products.filter((x) => x.Product_Name === m[0].Product_Name && x.pack.kind === m[0].pack.kind && vol % x.pack.base === 0 && x.SKU_ID !== sku)
+          .filter((x) => this.cat.stockFor(this.tools.dist, x.SKU_ID).units >= vol / x.pack.base).sort((a, b) => a.pack.base - b.pack.base)[0];
+        if (fit) {
+          this._say('outOfStock', { name: this.cat.label(sku), alts: [this.cat.label(fit.SKU_ID)] });
+          sku = fit.SKU_ID; qty = vol / fit.pack.base;
+        }
+      }
       this.focus = sku;
-      return this._withSku(sku, it.qty, it.unit, I, added);
+      return this._withSku(sku, qty, it.unit, I, added);
     }
 
     _askQ(pending, key, params) { this._ask(pending, key, params); return 'asked'; }
@@ -661,6 +755,18 @@
             return true;
           }
           if ((no || (P.reasked && I.has('done'))) && P.type === 'askQty') { this.pending = null; I.has('done') ? this._wrapUp(false) : this._afterAdd(); return true; }
+          // "haan" / "bas" to "how many? you usually take 35": offer the usual quantity instead of asking
+          // the same question again.
+          if ((yes || I.has('done')) && P.type === 'askQty') {
+            const l = this.plan.lines.find((x) => x.sku === P.sku);
+            const qty = Math.min(P.usual || (l && (l.usual || l.last)) || 0, T.check_stock(P.sku).units);
+            if (qty >= 1) {
+              if (I.has('done')) this.closing = true;
+              this.pending = null;
+              this._suggest(P.sku, qty, 'takeUsual', { name: this.cat.label(P.sku), qty }, { usualOffer: true });
+              return true;
+            }
+          }
           return false;
         case 'whichPack': case 'whichProduct': case 'confirmPick': {
           let sku = null;
@@ -714,6 +820,17 @@
           }
           if (no) { this.pending = null; this._say('crossSellNo'); this._afterAdd(); return true; }
           return false;
+        case 'suggest':     // a product offered from the data ("shops near you buy X, add 6?") or a smaller lot
+          if (yes || p.bareQty !== null) { this.pending = null; this._setQty(P.sku, p.bareQty !== null ? p.bareQty : P.qty, I, true); return true; }
+          if (no || I.has('done') || I.has('notInterested') || I.has('noMoney')) {
+            this.pending = null;
+            if (!P.usualOffer) this.declined.add(P.sku);
+            if (P.endIfNo && !T.state.cart.length) { this._end('notInterested', {}, 'no_order'); return true; }
+            this._say('crossSellNo');
+            if (I.has('done')) this._wrapUp(false); else this._afterAdd();
+            return true;
+          }
+          return false;
         case 'crossSell': {
           const cs = this.plan.crossSell;
           if (yes || p.bareQty !== null) {
@@ -723,7 +840,7 @@
             this._readBack();
             return true;
           }
-          if (no || I.has('done') || I.has('notInterested')) { this.pending = null; this._say('crossSellNo'); this._readBack(); return true; }
+          if (no || I.has('done') || I.has('notInterested')) { this.pending = null; this.declined.add(cs.sku); this._say('crossSellNo'); this._readBack(); return true; }
           return false;
         }
         case 'confirm':

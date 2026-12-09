@@ -59,6 +59,10 @@
       'how much does', 'how much for', 'what is the price', 'margin'],
     stockQ: ['stock hai', 'stock me hai', 'stock mein hai', 'available hai', 'milega', 'mil jayega', 'is it available', 'in stock',
       'do you have', 'available', 'hai kya'],
+    // "Parachute ka stock kam hai": the shopkeeper's OWN stock is low, so they need it. Not a question
+    // about whether we have it.
+    needsStock: ['stock kam', 'stock thoda kam', 'stock bahut kam', 'stock khatam', 'stock low', 'kam ho gaya', 'kam pad gaya', 'kam ho raha', 'khatam ho gaya', 'khatam ho gayi', 'khatam hone wala', 'khatam hone wali', 'khatam ho raha',
+      'khatam ho rahi', 'nahi bacha', 'nahi bachi', 'khali ho gaya', 'running low', 'ran out', 'run out', 'finished', 'over ho gaya'],
     total: ['total', 'kitna hua', 'kul kitna', 'bill kitna', 'kitne ka hua', 'kitne ki hui', 'bill amount', 'order value', 'what is the total'],
     delivery: ['delivery', 'delivered', 'deliver', 'kab aayega', 'kab aayegi', 'kab tak', 'kab milega', 'when will it come', 'when will it arrive', 'dispatch'],
     credit: ['credit', 'udhaar', 'udhar', 'payment', 'paise baad', 'pay later', 'baad mein paisa', 'due date'],
@@ -85,9 +89,20 @@
       'last order kya', 'kya liya tha', 'kya mangaya tha', 'kya manga tha', 'kya liya the', 'previous order', 'pichla order', 'pichhla order',
       'last time what', 'what i bought', 'mera last order'],
     // "what else do you have?" -> the brands, then one product picked for this shop
-    catalog: ['aur kya hai', 'kya kya hai', 'naya kya', 'kya naya', 'kuch naya', 'naya hai', 'new product', 'new products', 'what products', 'which products',
-      'what else do you have', 'what do you have', 'products batao', 'kaun kaun se', 'kaunse product', 'what is new', "what's new", 'whats new',
+    catalog: ['aur kya hai', 'kya kya hai', 'what products', 'which products',
+      'what else do you have', 'what do you have', 'products batao', 'kaun kaun se', 'kaunse product',
       'aur kya milega', 'kya kya milta'],
+    // "What sells most around here?" -> answered from what other shops in the same city buy.
+    areaBest: ['zyada bik', 'jyada bik', 'sabse zyada', 'sabse jyada', 'kya bik raha', 'kya chal raha', 'kya chalta', 'kya bikta', 'best seller', 'best selling',
+      'top selling', 'fast moving', 'what sells', 'what is selling', "what's selling", 'selling most', 'sells most', 'popular', 'mere area', 'is area', 'hamare area',
+      'aas paas', 'aaspaas', 'dusre dukan', 'doosre dukan', 'baaki dukan', 'baki dukan', 'other shops'],
+    // "Anything new?" -> products shops like this one buy and this one has never stocked.
+    whatsNew: ['naya kya', 'kya naya', 'kuch naya', 'naya hai', 'naya aaya', 'nayi cheez', 'new product', 'new products', 'what is new', "what's new", 'whats new',
+      'anything new', 'new launch', 'launch'],
+    // Money or sales are tight: offer a smaller lot once, note it for the sales team.
+    noMoney: ['paise nahi', 'paisa nahi', 'paise nahin', 'paisa nahin', 'cash nahi', 'paise ki dikkat', 'paise kam', 'budget nahi', 'no money', 'no cash',
+      'sale nahi', 'bikri nahi', 'bikri kam', 'dhandha kam', 'dhandha manda', 'dhanda manda', 'mandi hai', 'business slow', 'sales slow', 'sales are slow',
+      'maal nahi bik', 'nahi bik raha', 'nahi bikta', 'not selling'],
     // "else" in a conditional quantity: "rate kam karoge toh 20, warna 10"
     otherwise: ['warna', 'varna', 'nahi to', 'nahi toh', 'otherwise', 'else', 'or else'],
   };

@@ -202,6 +202,17 @@ section('6. LLM-mode guards (made-up AI answers, no AI called)');
     const got = d.tools.state.cart.map((l) => l.sku + 'x' + l.qty).join(' ');
     check('AI "accept suggestion" during a size question = yes to it; the refused offer stays out', got === 'P003x6', got);
   }
+  {
+    // live AI runs of the brief's sample call (R042): "stock kam hai" read as a stock question, and
+    // "Saffola Gold 10 litre" given as the 5 litre pack
+    const d = new Conversation({ catalog: cat, planner, retailerId: 'R042', common, packs });
+    d.start(); d.respond('haan boliye');
+    let q = LLM.toParsed({ intents: ['stockQ'], items: [{ sku: 'P001', product: 'parachute', qty: null }] }, 'parachute ka stock thoda kam hai', d);
+    const t = d.respond('parachute ka stock thoda kam hai', { parsed: q.parsed });
+    check('AI "stock question" on "stock kam hai" (their own stock is low) -> asks how many, with last time', t.pending === 'askQty' && t.en.includes(String(planner.plan('R042').lines.find((l) => l.sku === 'P001').last)) && !/available|in stock/i.test(t.en), t.en);
+    q = LLM.toParsed({ intents: ['yes'], items: [{ sku: 'P007', product: 'saffola gold', qty: 2 }] }, 'haan saffola gold bhi bhej do 10 litre', d);
+    check('AI picking the 5 litre pack for "10 litre": the rules\' 10 x 1 litre reading is kept', q.parsed.items.length === 1 && q.parsed.items[0].converted && q.parsed.items[0].qty === 10);
+  }
   check('the AI is told never to call the shopkeeper by a name', /Do not call the shopkeeper by any name/.test(LLM.buildTalkPrompt('Hello', 'Hello', 'haan', c).system));
   check('model JSON is found even inside extra text', JSON.stringify(LLM.readJSON('Sure! ```json\n{"intents":["yes"]}\n```')) === '{"intents":["yes"]}');
 }
@@ -298,7 +309,7 @@ section('8. What the voice is given (no symbols read out, brand names in the lan
   for (const lang of LANGS) {
     // every agent line of every language, with sample values
     const P = packs[lang];
-    const sample = { shop: 'Test Store', items: [{ name: 'Saffola Gold 5 litre', qty: 12 }], days: 9, name: 'Parachute Coconut Oil 500 ml',
+    const sample = { shop: 'Test Store', items: [{ name: 'Saffola Gold 5 litre', qty: 12 }], days: 9, name: 'Parachute Coconut Oil 500 ml', place: 'Pune', peers: 4, shops: 3, share: 42, outletType: 'Kirana', value: 880,
       qty: 3, price: 176, mrp: 220, margin: 44, peerShare: 42, usual: 12, family: 'Parachute Coconut Oil', sizes: ['200 ml', '500 ml'],
       names: ['A', 'B'], lines: [{ name: 'Livon Serum 50 ml', qty: 2 }], total: 1640, available: 5, short: 2, alts: [], when: 'x', units: 4, count: 1 };
     for (const k of Object.keys(P.say)) {

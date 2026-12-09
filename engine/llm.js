@@ -30,12 +30,15 @@
     human: 'wants a real person / sales officer', dnc: 'asks never to be called again', complaint: 'complains about a past order or delivery',
     discount: 'asks for a discount or scheme', wrongPerson: 'this is not that shop / wrong number', ownerAway: 'the owner is not here',
     vague: 'gives no clear quantity ("send some", "whatever")', sameAsLast: 'same as last order', acceptSuggestion: 'accepts what the agent suggested',
-    price: 'asks the price', stockQ: 'asks if a product is available', total: 'asks the order total', delivery: 'asks about delivery',
+    price: 'asks the price', stockQ: 'asks whether WE have a product available (a question)',
+    needsStock: 'says their OWN stock of a product is low or finished ("Parachute ka stock kam hai"), so they need it', total: 'asks the order total', delivery: 'asks about delivery',
     credit: 'asks about payment or credit', whoAreYou: 'asks who is calling', sizes: 'asks which sizes there are',
     competitor: 'mentions another company / its offer', remove: 'wants a product taken out of the order', cancelOrder: 'cancels the whole order',
     repeat: 'asks to repeat', greeting: 'greets / small talk',
     advice: 'asks what they should order / what is due / for a suggestion', history: 'asks what they bought last time',
-    catalog: 'asks what products we have / what is new',
+    catalog: 'asks what products we have', whatsNew: 'asks what is new / any new product',
+    areaBest: 'asks what sells most in their area / what other shops buy',
+    noMoney: 'short of money or sales are slow right now',
   };
   const LANGS = ['en', 'hi', 'ta', 'te', 'kn', 'ml', 'mr', 'gu', 'bn', 'or', 'as'];
 
@@ -171,6 +174,11 @@
       else if (prod && options.length > 1 && options.some((m) => m.SKU_ID === prod.SKU_ID)) matches = [prod];
       else if (r) { matches = r.matches; q = r.q; } else matches = [prod];   // AI unsure of the pack: q keeps "big"/"small" so the agent asks the right question
       if (!matches || (Array.isArray(matches) && !matches.length)) continue;
+      // A volume ("Saffola Gold 10 litre") the word lists turned into packs: their reading wins, so the
+      // agent can choose between 10 x 1 litre and 2 x 5 litre by what the distributor has.
+      const first = Array.isArray(matches) ? matches[0] : matches.pick;
+      const conv = first && p.items.find((x) => x.converted && x.matches[0].Product_Name === first.Product_Name);
+      if (conv) { if (!items.includes(conv)) items.push(conv); continue; }
       // a dozen is 12 pieces; "box" stays a box so the agent asks how many pieces that is
       items.push({ q, qty: unit === 'dozen' && qty ? qty * 12 : qty, unit: unit === 'dozen' ? 'piece' : unit, matches, converted: null, text: String(it.product || '') });
     }
@@ -257,7 +265,8 @@
         (call.lang === 'en' ? ' (Indian English)' : ` in ${lang} script, mixing in common English shop words (order, piece, stock, margin) as people do`) +
         '. Do NOT copy it word for word; it is a script, you are a person. React briefly to what the shopkeeper just said when it fits.',
       'Hard rules (the order depends on them):',
-      '- Same meaning, and end with the same question if there is one.',
+      '- Same meaning, and end with the same question if there is one. Your reaction to the shopkeeper must never',
+      '  change or contradict the line: if it answers something (yes / no, in stock / not in stock), give the same answer.',
       '- Keep EVERY number in digits exactly as written. Never add a number, price, product, offer, discount or promise.',
       '- Write product names exactly as given, in English letters (e.g. "Saffola Gold 5 litre").',
       '- Short: one or two spoken sentences, about as long as the original. Do not repeat what you said in the last turns.',

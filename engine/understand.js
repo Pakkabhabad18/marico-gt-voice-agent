@@ -8,6 +8,7 @@
  *     items:     products mentioned, each with quantity/size if given
  *                e.g. [{ q:{brand:'Parachute', size:{base:500,kind:'vol'}}, qty:10, unit:'piece' }]
  *     bareQty:   a quantity with no product ("15") -> the dialogue applies it to the product in focus
+ *     sizeQtys:  sizes with their quantity but no product ("500 ml ke 15 aur 200 ml ke 10")
  *     switchTo:  language the retailer asked for or started speaking ('en', 'ta', ...) or null
  *     time:      callback time if one was said ("after 5 pm" -> "17:00")
  *     conditional: "if you give a discount 20, otherwise 10" -> { ifQty:20, elseQty:10 }
@@ -204,7 +205,7 @@
     const norm = normalise(text);
     const tokens = tokenize(norm);
     const out = { raw: text, norm, tokens, intents: new Set(), items: [], bareQty: null, bareUnit: null, switchTo: null,
-      script: null, english: false, time: null, conditional: null, sizeOnly: null, numbers: [] };
+      script: null, english: false, time: null, conditional: null, sizeOnly: null, sizeQtys: [], numbers: [] };
     if (!tokens.length) return out;
 
     // Language: an explicit request ("Tamil mein bolo") wins; else a change of script; else an English sentence.
@@ -331,6 +332,14 @@
         }
       }
       if (!prods.length) {
+        // Sizes with their own quantity and no product ("500 ml ke 15 aur 200 ml ke 10"): the dialogue
+        // matches them to the product being talked about.
+        if (sizes.length === 1) {
+          const n = qtys[0];
+          let qty = n ? n.n : null, unit = n ? (n.unit || 'piece') : null;
+          if (unit === 'dozen' && qty !== null) { qty *= 12; unit = 'piece'; }
+          out.sizeQtys.push({ base: sizes[0].base, kind: sizes[0].kind, qty, unit });
+        }
         // No product: a size alone ("500 ml") answers "which size?"; a number alone answers "how many?"
         if (sizes.length && !out.sizeOnly) out.sizeOnly = { base: sizes[0].base, kind: sizes[0].kind };
         if (qtys.length && out.bareQty === null) { out.bareQty = qtys[0].n; out.bareUnit = qtys[0].unit || (boxWord ? 'box' : null); }

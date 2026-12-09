@@ -1,6 +1,7 @@
 /* ------------------------------------------------------------------------------------------
  * tests/scenarios.js — the 19 workbook call scenarios (sheet Call_Scenarios, CS01–CS19) as
- * runnable checks.
+ * runnable checks, then field calls FC01–FC07: things shopkeepers say on real calls that the
+ * workbook does not list (the brief's sample call, "what sells here?", "no money right now").
  *
  * Shared by two places, so both always test the same thing:
  *   - tests/run_tests.js (Node, before every deploy)
@@ -95,19 +96,84 @@
       ['insight noted, no order', t.sum.insights.length >= 1 && !t.sum.order, JSON.stringify(t.sum.insights)]] },
   ];
 
+  // Field calls. Checks compare the agent's claims with the workbook itself, not with fixed text.
+  const MORE = [
+    { id: 'FC01', rid: 'R042', name: "The brief's sample call (Hindi)",
+      setup: 'parachute ka stock kam hai / 500 ml ke 15 aur 200 ml ke 10 / saffola gold 10 litre (out of stock at D005)',
+      expected: "Says what the shop took of Parachute last time; takes both sizes with their own quantities; offers what the distributor has instead of Saffola Gold",
+      say: ['haan boliye', 'parachute ka stock thoda kam hai', '500 ml ke 15 aur 200 ml ke 10 de dijiye', 'haan saffola gold bhi bhej do 10 litre', 'haan', 'CLOSE'],
+      checks: (t, ctx) => {
+        const last = ctx.planner.plan('R042').lines.find((l) => l.sku === 'P001').last;
+        return [
+          ['asks with the last Parachute quantity', t.turns[2].en.includes(String(last)), t.turns[2].en],
+          ['500 ml x15 and 200 ml x10 both taken', /15xP001/.test(lines(t.sum)) && /10xP002/.test(lines(t.sum)), lines(t.sum)],
+          ['no Saffola Gold (out of stock), 10 litres of what is there', !/P006|P007/.test(lines(t.sum)) && /10xP008/.test(lines(t.sum)), lines(t.sum)],
+        ];
+      } },
+    { id: 'FC02', rid: 'R081', name: '"10 litre" when the 1 litre pack is short',
+      setup: 'D009 has 1 Saffola Gold 1 litre and 28 of 5 litre', expected: 'Sends 2 x 5 litre instead of 10 x 1 litre',
+      say: ['haan', 'saffola gold 10 litre', 'CLOSE'],
+      checks: (t) => [['2 x Saffola Gold 5 litre', /2xP007/.test(lines(t.sum)) && !/P006/.test(lines(t.sum)), lines(t.sum)]] },
+    { id: 'FC03', rid: 'R042', name: '"What sells most in my area?"', setup: 'kaunsa zyada bik raha hai mere area mein?',
+      expected: "Names what the other Lucknow shops buy most, then offers one this shop does not keep, in stock",
+      say: ['haan', 'kaunsa zyada bik raha hai mere area mein?', 'haan'],
+      checks: (t, ctx) => {
+        const cat = ctx.catalog, me = cat.retailer('R042');
+        const peers = [...cat.retailers.values()].filter((x) => x.City === me.City && x.Retailer_ID !== 'R042');
+        const a = ctx.planner.area('R042'), g = a.gaps[0];
+        const buyers = (sku) => peers.filter((x) => cat.history(x.Retailer_ID).some((h) => h.SKU_ID === sku)).length;
+        return [
+          ['names the city', t.turns[2].en.includes(me.City), t.turns[2].en],
+          ['shop counts match Purchase_History', a.top.every((x) => buyers(x.sku) === x.shops) && buyers(g.sku) === g.shops, JSON.stringify(a.top)],
+          ['offered product is new to the shop and in stock', !cat.history('R042').some((h) => h.SKU_ID === g.sku) && cat.stockFor(me.Distributor_ID, g.sku).units >= g.qty, g.sku],
+          ['yes adds it', t.c.tools.state.cart.some((l) => l.sku === g.sku && l.qty === g.qty), JSON.stringify(t.c.tools.state.cart)],
+        ];
+      } },
+    { id: 'FC04', rid: 'R042', name: '"Anything new?" twice', setup: 'aur kuch naya aaya hai kya? / nahi / kuch naya hai?',
+      expected: 'Offers a product shops of the same type keep and this one never bought; a refused product is never offered again',
+      say: ['haan', 'aur kuch naya aaya hai kya?', 'nahi', 'kuch naya hai?'],
+      checks: (t, ctx) => {
+        const offers = t.turns.flatMap((x) => x.tools).filter((x) => x.tool === 'check_stock').map((x) => x.args.sku);
+        const first = ctx.planner.newForShop('R042')[0].sku;
+        return [
+          ['first offer is new to the shop', offers.includes(first) && !ctx.catalog.history('R042').some((h) => h.SKU_ID === first), offers.join(',')],
+          ['the refused product is not offered again', !t.last.en.includes(ctx.catalog.label(first)), t.last.en],
+        ];
+      } },
+    { id: 'FC05', rid: 'R008', name: '"No money, sales are slow" (Marathi)', setup: 'पैसे नाहीत, धंदा कमी आहे / नको',
+      expected: 'Notes it for the sales team, offers one smaller lot once, ends politely on no',
+      say: ['हो', 'पैसे नाहीत, धंदा कमी आहे', 'नको'],
+      checks: (t) => [
+        ['noted as cash or slow sales', t.sum.insights.some((i) => i.kind === 'cash_or_slow_sales'), JSON.stringify(t.sum.insights)],
+        ['a smaller lot was offered', /small lot/.test(t.turns[2].en), t.turns[2].en],
+        ['call ends, no order', t.c.ended && !t.sum.order, t.sum.outcome],
+      ] },
+    { id: 'FC06', rid: 'R042', name: '"bas" / "haan" to "how many?"', setup: 'parachute bhejo / bas / haan',
+      expected: 'Offers the usual quantity instead of asking the same question again',
+      say: ['haan', 'parachute bhejo', 'bas', 'haan', 'CLOSE'],
+      checks: (t, ctx) => {
+        const usual = ctx.planner.plan('R042').lines.find((l) => l.sku === 'P001').usual;
+        const asks = t.turns.filter((x) => /How many/i.test(x.en)).length;
+        return [['usual quantity placed', new RegExp(usual + 'xP001').test(lines(t.sum)), lines(t.sum)], ['"how many" asked at most twice', asks <= 2, String(asks)]];
+      } },
+    { id: 'FC07', rid: 'R042', opts: { lang: 'en' }, name: 'Same questions in English', setup: 'what is selling most around here? / anything new?',
+      expected: 'Same answers in English', say: ['yes', 'what is selling most around here?', 'no', 'anything new?'],
+      checks: (t) => [['area answer', /other shops we supply in Lucknow/.test(t.turns[2].en), t.turns[2].en], ['new product offered', /Something new for your shop/.test(t.last.en), t.last.en]] },
+  ];
+
   /* Run every scenario. Returns one row per scenario with the workbook's own text attached
    * (name, setup, expected behaviour, pass criteria) when the data has it. */
   function runAll(ctx, workbook) {
     const byId = new Map((workbook || []).map((s) => [s.Scenario_ID, s]));
-    return LIST.map((s) => {
+    return LIST.concat(MORE).map((s) => {
       let t, checks;
-      try { t = run(ctx, s.rid, s.say); checks = s.checks(t, ctx).map(([name, ok, detail]) => ({ name, ok: !!ok, detail })); }
+      try { t = run(ctx, s.rid, s.say, s.opts); checks = s.checks(t, ctx).map(([name, ok, detail]) => ({ name, ok: !!ok, detail })); }
       catch (e) { checks = [{ name: 'runs without an error', ok: false, detail: String(e && e.stack || e) }]; }
       const w = byId.get(s.id) || {};
-      return { id: s.id, rid: s.rid, name: w.Scenario_Name || s.id, setup: w.Retailer_Statement_or_Setup || '', expected: w.Expected_Agent_Behaviour || '',
-        criteria: w.Pass_Criteria || '', ok: checks.every((c) => c.ok), checks, turns: t ? t.c.transcript : [] };
+      return { id: s.id, rid: s.rid, name: w.Scenario_Name || s.name || s.id, setup: w.Retailer_Statement_or_Setup || s.setup || '',
+        expected: w.Expected_Agent_Behaviour || s.expected || '', criteria: w.Pass_Criteria || '', ok: checks.every((c) => c.ok), checks, turns: t ? t.c.transcript : [] };
     });
   }
 
-  return { LIST, run, runAll, lines, toolCalls };
+  return { LIST, MORE, run, runAll, lines, toolCalls };
 });
