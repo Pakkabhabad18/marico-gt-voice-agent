@@ -150,6 +150,43 @@
       return null;
     }
 
+    /* "What sells most around here?" Products ranked by how many OTHER shops in the same city buy
+     * them (then by their pieces a month), from Purchase_History: what Marico shops there really buy.
+     * gaps = the best of those this shop does not keep yet and the distributor has (up to 3), each with a
+     * small first quantity (half of what a typical shop there takes in a month, at least 3). */
+    area(retailerId) {
+      const cat = this.cat, r = cat.retailer(retailerId);
+      const peers = [...cat.retailers.values()].filter((x) => x.City === r.City && x.Retailer_ID !== retailerId);
+      const bySku = new Map();
+      for (const x of peers) for (const h of cat.history(x.Retailer_ID)) {
+        const c = bySku.get(h.SKU_ID) || { sku: h.SKU_ID, shops: 0, units: 0 };
+        c.shops++; c.units += h.Average_Monthly_Quantity_Units;
+        bySku.set(h.SKU_ID, c);
+      }
+      const ranked = [...bySku.values()].sort((a, b) => b.shops - a.shops || b.units - a.units);
+      const bought = new Set(cat.history(retailerId).map((h) => h.SKU_ID));
+      const stock = (sku) => cat.stockFor(r.Distributor_ID, sku).units;
+      const gaps = ranked.filter((c) => !bought.has(c.sku) && stock(c.sku) > 0).slice(0, 3)
+        .map((g) => ({ sku: g.sku, name: cat.label(g.sku), shops: g.shops, qty: Math.min(stock(g.sku), Math.max(3, Math.round(g.units / g.shops / 2))) }));
+      return { place: r.City, peers: peers.length, top: ranked.slice(0, 3).map((c) => ({ sku: c.sku, name: cat.label(c.sku), shops: c.shops, has: bought.has(c.sku), inStock: stock(c.sku) > 0 })), gaps };
+    }
+
+    /* "Anything new?" There is no launch data, so: products this shop has never bought that shops of
+     * the same type (Kirana, Mini-mart...) buy most, and the distributor has in stock. */
+    newForShop(retailerId) {
+      const cat = this.cat, r = cat.retailer(retailerId);
+      const bought = new Set(cat.history(retailerId).map((h) => h.SKU_ID));
+      const peers = [...cat.retailers.values()].filter((x) => x.Outlet_Type === r.Outlet_Type && x.Retailer_ID !== retailerId);
+      return cat.products.filter((p) => !bought.has(p.SKU_ID) && cat.stockFor(r.Distributor_ID, p.SKU_ID).units > 0)
+        .map((p) => {
+          const buyers = peers.filter((x) => cat.history(x.Retailer_ID).some((h) => h.SKU_ID === p.SKU_ID));
+          const monthly = buyers.reduce((s, x) => s + cat.history(x.Retailer_ID).find((h) => h.SKU_ID === p.SKU_ID).Average_Monthly_Quantity_Units, 0);
+          return { sku: p.SKU_ID, name: cat.label(p.SKU_ID), share: peers.length ? Math.round(100 * buyers.length / peers.length) : 0,
+            qty: Math.min(cat.stockFor(r.Distributor_ID, p.SKU_ID).units, Math.max(3, Math.round((buyers.length ? monthly / buyers.length : 6) / 2))), outletType: r.Outlet_Type };
+        })
+        .sort((a, b) => b.share - a.share).slice(0, 2);
+    }
+
     /* Today's call list: highest score first; do-not-call shops go to the bottom, marked "skip". */
     callList() {
       return [...this.cat.retailers.keys()].map((id) => this.plan(id))
