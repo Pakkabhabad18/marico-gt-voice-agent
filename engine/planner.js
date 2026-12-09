@@ -187,6 +187,20 @@
         .sort((a, b) => b.share - a.share).slice(0, 2);
     }
 
+    /* Stock to watch, for the manager before calls start: for each distributor and product, the usual
+     * order of every shop that is due for it, against the distributor's stock. Rows where it is short. */
+    stockRisks() {
+      const need = new Map();
+      for (const p of this.callList()) if (!p.skip) for (const l of p.lines) if (l.due) {
+        const k = p.distributor + '|' + l.sku;
+        const x = need.get(k) || { dist: p.distributor, sku: l.sku, name: l.name, shops: 0, need: 0, stock: l.stock };
+        x.shops++; x.need += l.usual;
+        need.set(k, x);
+      }
+      return [...need.values()].filter((x) => x.need > x.stock).map((x) => Object.assign(x, { short: x.need - x.stock }))
+        .sort((a, b) => b.short - a.short);
+    }
+
     /* Today's call list: highest score first; do-not-call shops go to the bottom, marked "skip". */
     callList() {
       return [...this.cat.retailers.keys()].map((id) => this.plan(id))

@@ -11,9 +11,10 @@
  *           Pre-call     why this shop now: score parts, suggested quantities, the one cross-sell
  *           Tool log     every tool call with its answer
  *           Record       the call record that would go to the order system / CRM (copy, download)
- *           Review       for whoever checks the call afterwards: rule checks, hand-over to the
- *                        sales officer, and every call made in this browser
- *           Tests        the 19 workbook scenarios, run in the browser
+ *           Review       for whoever checks the call afterwards: rule checks, hand-over to the sales officer
+ *           Manager      all shops: today's calls by window, stock to watch at distributors, what
+ *                        retailers told us, every call made in this browser
+ *           Tests        the 19 workbook scenarios and the field calls, run in the browser
  *
  * Hands-free (top right, on by default): like a phone call. When the agent finishes a line, the mic
  * opens by itself; the shopkeeper just talks. Pressing 🎤 while the agent talks cuts it off (barge-in).
@@ -144,6 +145,7 @@
     $('langNow').className = 'voice-line';
     $('chips').textContent = '';
     renderReview();
+    renderManager();
     renderList();
   }
 
@@ -576,6 +578,7 @@
       length: S.length, followUps: followUps(sum), complaint: (sum.complaints || []).length > 0, checks: `${checks.filter((c) => c.ok === true).length}/${checks.filter((c) => c.ok !== null).length}` });
     saveHistory();
     renderReview();
+    renderManager();
     renderList();
   }
 
@@ -650,9 +653,60 @@
       if (!ho.children.length) ho.append(el('li', 'muted', 'Nothing to follow up.'));
       box.append(ho);
     } else box.append(el('p', 'muted small', 'Finish a call to see its rule checks and the hand-over for the sales officer.'));
+  }
 
-    // Every call made in this browser.
+  // ================= right: Manager tab =================
+  /* For whoever runs the calling: all shops at once, worked out from the workbook, plus what the
+   * calls made in this browser brought back. */
+  function renderManager() {
+    const box = $('tab-manager');
+    box.textContent = '';
+
+    // 1. Today's calls, grouped by the shops' preferred calling window.
+    box.append(el('h3', null, "Today's calls by calling window"));
+    const byWin = new Map();
+    S.list.filter((p) => !p.skip).forEach((p) => {
+      const w = p.retailer.Preferred_Calling_Window, x = byWin.get(w) || { shops: 0, overdue: 0, value: 0 };
+      x.shops++; if (p.status === 'overdue') x.overdue++; x.value += p.pitchValue;
+      byWin.set(w, x);
+    });
+    const wt = table(['Window', 'Shops', 'Overdue', 'Likely order'], [0, 1, 1, 1]);
+    [...byWin.entries()].sort().forEach(([w, x]) => {
+      const tr = el('tr');
+      tr.append(el('td', null, w), el('td', 'n', String(x.shops)), el('td', 'n', String(x.overdue)), el('td', 'n', rupees(x.value)));
+      wt.body.append(tr);
+    });
+    box.append(wt.t);
+
+    // 2. Products a distributor may run short of today.
+    box.append(el('h3', null, 'Stock to watch at distributors'));
+    const risks = planner.stockRisks();
+    if (!risks.length) box.append(el('p', 'muted small', 'No product is short.'));
+    else {
+      const st = table(['Distributor', 'Product', 'Due shops', 'Usual need', 'Stock', 'Short'], [0, 0, 1, 1, 1, 1]);
+      risks.slice(0, 10).forEach((x) => {
+        const tr = el('tr');
+        tr.append(el('td', null, x.dist), el('td', null, catalog.spoken(x.sku).short), el('td', 'n', String(x.shops)), el('td', 'n', String(x.need)),
+          el('td', 'n' + (x.stock === 0 ? ' bad' : ''), String(x.stock)), el('td', 'n b', String(x.short)));
+        st.body.append(tr);
+      });
+      box.append(st.t);
+      box.append(el('p', 'muted small', `Usual need = the usual order of every shop due for that product. ${risks.length} distributor-product pair${risks.length > 1 ? 's' : ''} short in all` +
+        (risks.length > 10 ? ' (top 10 shown)' : '') + '. Refill before calling, or the agent offers what the distributor has.'));
+    }
+
+    // 3. What retailers told us: complaints, market notes, discount asks, from the calls made.
     const h = S.history;
+    const said = h.flatMap((x) => (x.followUps || []).filter((t) => /^(Complaint|Market note|Discount asked)/.test(t)).map((t) => [x, t]));
+    box.append(el('h3', null, 'What retailers told us'));
+    if (!said.length) box.append(el('p', 'muted small', 'Complaints, market notes and discount asks from calls appear here.'));
+    else {
+      const ul = el('ul', 'handover');
+      said.slice().reverse().slice(0, 15).forEach(([x, t]) => { const li = el('li'); li.append(el('span', 'rid', x.rid), ' ' + t); ul.append(li); });
+      box.append(ul);
+    }
+
+    // 4. Every call made in this browser.
     box.append(el('h3', null, 'Calls made in this browser'));
     if (!h.length) { box.append(el('p', 'muted small', 'No calls yet.')); return; }
     const orders = h.filter((x) => x.outcome === 'order_placed');
@@ -672,7 +726,7 @@
     });
     box.append(t.t);
     const clear = el('button', 'btn small ghost', 'Clear this list');
-    clear.onclick = () => { S.history = []; saveHistory(); renderReview(); renderList(); };
+    clear.onclick = () => { S.history = []; saveHistory(); renderManager(); renderList(); };
     box.append(clear);
   }
 
