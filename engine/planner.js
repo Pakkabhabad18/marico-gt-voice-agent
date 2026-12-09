@@ -76,16 +76,28 @@
       const blocked = lines.filter((l) => l.due && l.stock === 0);
       const crossSell = this.crossSell(r, bought, pitch);
 
-      // Priority score for the call list (0 for do-not-call):
-      //   up to 100 points for how overdue the shop is (capped at 2x its cycle)
-      //   + 1 point per Rs 100 of likely order value (capped at twice its typical order)
+      // Priority score 0-100 for the call list (0 for do-not-call), four parts that each score 0-100:
+      //   urgency   45%  how far the most overdue product is past its buying cycle (4 cycles = full marks;
+      //                  in this data half the shops are 2.6 cycles late, so a lower cap would rate them all 100)
+      //   value     30%  likely order (opening offer + reminders) against the shop's typical order (3x = full)
+      //   stock     15%  share of due products the distributor can actually supply today
+      //   cross-sell 10% one suggestion the shop's own history supports, in stock
       const maxDue = lines.length ? Math.max(...lines.map((l) => l.dueRatio)) : 0;
       const pitchValue = pitch.concat(remind).reduce((s, l) => s + l.repeatQty * l.price, 0);
-      const score = r.Do_Not_Call_Flag === 'Yes' ? 0 : Math.round(Math.min(maxDue, 2) * 50 + Math.min(pitchValue, r.Typical_Order_Value_INR * 2) / 100);
+      const dueLines = lines.filter((l) => l.due);
+      const parts = [
+        { key: 'urgency', label: 'Urgency (days since order ÷ cycle)', weight: 45, value: Math.round(Math.min(maxDue / 4, 1) * 100) },
+        { key: 'value', label: 'Likely order value ÷ typical order', weight: 30, value: Math.round(Math.min(pitchValue / (3 * (r.Typical_Order_Value_INR || 1)), 1) * 100) },
+        { key: 'stock', label: 'Due products in stock at distributor', weight: 15, value: dueLines.length ? Math.round(100 * dueLines.filter((l) => l.stock > 0).length / dueLines.length) : 0 },
+        { key: 'cross', label: 'Cross-sell the history supports', weight: 10, value: crossSell ? 100 : 0 },
+      ];
+      const score = r.Do_Not_Call_Flag === 'Yes' ? 0 : Math.round(parts.reduce((s, x) => s + x.weight * x.value, 0) / 100);
+      // How urgent, in words, for the call list: past the cycle / due (80% of it) / not yet.
+      const status = maxDue >= 1 ? 'overdue' : maxDue >= DUE_AT ? 'due' : 'not due';
 
       return {
         retailer: r, distributor: dist, lines, pitch, remind, recent, blocked, crossSell,
-        pitchValue, maxDue: +maxDue.toFixed(2), score,
+        pitchValue, maxDue: +maxDue.toFixed(2), score, scoreParts: parts, status,
         skip: r.Do_Not_Call_Flag === 'Yes' ? 'Do-not-call flag in Retailer_Master' : null,
         reasons: [
           `Buys every ${freq} days; most overdue line is at ${Math.round(maxDue * 100)}% of the cycle`,
@@ -99,7 +111,7 @@
 
     /* Picks ONE cross-sell product (or none).
      * Order of preference:
-     *   1. the workbook's Cross_Sell_Opportunity label, but only when the purchase history agrees
+     *   1. the workbook's Cross_Sell_Opportunity label, but only when the purchase history agrees (fromLabel)
      *      (our data check found many labels that do not fit, e.g. "Saffola Oats" for shops that already buy oats)
      *   2. simple rules from the history itself (buys 200 ml -> offer 500 ml, buys Parachute -> offer Saffola, ...)
      * A product is skipped if the shop already buys it, it is already in the pitch, or the distributor has none.
@@ -114,25 +126,25 @@
       const options = [];
 
       if (label.startsWith('Parachute 200 ml to 500 ml') && has('P002') && !has('P001'))
-        options.push(['P001', 'Buys Parachute 200 ml often; the 500 ml gives a better margin per ml (label agrees with history)']);
+        options.push(['P001', 'Buys Parachute 200 ml often; the 500 ml gives a better margin per ml', true]);
       if (label.startsWith('Saffola Oats') && !has('P009', 'P010', 'P011'))
-        options.push(['P011', 'Workbook flags oats and the shop has never bought them; 40 g sachets are a low-risk trial']);
+        options.push(['P011', 'Workbook flags oats and the shop has never bought them; 40 g sachets are a low-risk trial', true]);
       if (label.startsWith('Livon / Set Wet') && !brands.has('Livon') && !brands.has('Set Wet'))
-        options.push(['P013', 'Workbook flags personal care and the shop has no Livon or Set Wet yet; 50 ml is a small first stock']);
+        options.push(['P013', 'Workbook flags personal care and the shop has no Livon or Set Wet yet; 50 ml is a small first stock', true]);
       // Rules from the history itself (used when the label does not fit or is "No clear opportunity").
       if (has('P002') && !has('P001')) options.push(['P001', 'Regular buyer of Parachute 200 ml; 500 ml is the natural trade-up']);
       if (brands.has('Parachute') && !has('P006', 'P007', 'P008')) options.push(['P006', 'Buys Parachute but no Saffola cooking oil yet']);
       if (has('P006', 'P007', 'P008') && !has('P009', 'P010', 'P011')) options.push(['P011', 'Buys Saffola oil; oats sachets go to the same health-conscious shoppers']);
       if ((brands.has('Parachute') || brands.has('Nihar')) && !brands.has('Livon')) options.push(['P013', 'Hair-oil buyers also stock a serum; Livon 50 ml is a small first stock']);
 
-      for (const [sku, why] of options) {
+      for (const [sku, why, fromLabel] of options) {
         if (ok(sku)) {
           const p = cat.product(sku);
           // Proof from the data: how many shops of the same type already buy it ("40% of kiranas like yours").
           const peers = [...cat.retailers.values()].filter((x) => x.Outlet_Type === r.Outlet_Type && x.Retailer_ID !== r.Retailer_ID);
           const peerShare = peers.length ? Math.round(100 * peers.filter((x) => cat.history(x.Retailer_ID).some((h) => h.SKU_ID === sku)).length / peers.length) : 0;
           return { sku, name: cat.label(sku), brand: p.Brand, price: p.Distributor_Billing_Price_INR, mrp: p.MRP_INR,
-            margin: p.MRP_INR - p.Distributor_Billing_Price_INR, qty: sku === 'P011' ? 12 : 3, why, label, peerShare, outletType: r.Outlet_Type };
+            margin: p.MRP_INR - p.Distributor_Billing_Price_INR, qty: sku === 'P011' ? 12 : 3, why, label, fromLabel: !!fromLabel, peerShare, outletType: r.Outlet_Type };
         }
       }
       return null;
