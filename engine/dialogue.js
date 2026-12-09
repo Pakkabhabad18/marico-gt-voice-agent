@@ -386,7 +386,7 @@
       // 3. Things we record and then carry on with the call.
       if (I.has('complaint')) T.log_complaint(text);
       // A number inside a complaint ("2 bottles came broken") is part of the complaint, not an order.
-      if (I.has('complaint')) p.bareQty = null;
+      if (I.has('complaint')) { p.bareQty = null; I.delete('delivery'); }   // "delivery was late" is a complaint, not a question
       if (I.has('competitor')) T.log_insight(text, 'competitor');
       // "Dabur is giving a scheme" is market news, not a discount request for us.
       const discountAsk = I.has('discount') && (!I.has('competitor') || !!p.conditional);
@@ -481,7 +481,9 @@
 
       // 10. "A few more than last time": never guess a number (CS11).
       // ("aur kuch nahi" = "nothing more" also contains "kuch" = "some", so "done"/"no" win.)
-      if (I.has('vague') && !I.has('done') && !I.has('no')) {
+      // "kuch discount doge?" also has "kuch": a question or complaint is not a vague order.
+      const other = ['discount', 'price', 'stockQ', 'total', 'delivery', 'credit', 'complaint', 'competitor', 'whoAreYou'].some((k) => I.has(k));
+      if (I.has('vague') && !I.has('done') && !I.has('no') && !other) {
         const sku = this.focus || (this.plan.pitch[0] && this.plan.pitch[0].sku);
         const line = sku && this.plan.lines.find((l) => l.sku === sku);
         if (sku) this.pending = { type: 'askQty', sku };
@@ -570,7 +572,10 @@
         // A question ("Saffola price?") about several products: the one in the order or just discussed,
         // otherwise answer for all of them (no need to ask "which one?" just to give prices).
         if (it.qty === null && (I.has('price') || I.has('stockQ')) && !I.has('remove')) {
-          const known = m.find((x) => x.SKU_ID === this.focus) || m.find((x) => this.tools.state.cart.some((l) => l.sku === x.SKU_ID));
+          // ...or the one pack of them this shop buys (answered with its margin, as a salesperson would)
+          const bought = m.filter((x) => this.plan.lines.some((l) => l.sku === x.SKU_ID));
+          const known = m.find((x) => x.SKU_ID === this.focus) || m.find((x) => this.tools.state.cart.some((l) => l.sku === x.SKU_ID))
+            || (bought.length === 1 && bought[0]);
           if (known) { this._answerAbout(known.SKU_ID, I); return this._reaskOrDone(); }
           if (I.has('price') && m.length <= 4) {
             this._say('priceList', { items: m.map((x) => ({ name: this.cat.label(x.SKU_ID), price: this.tools.get_price(x.SKU_ID).billing })) });

@@ -229,6 +229,17 @@ section('7. Sales behaviour (talks like a salesperson, from the shop\'s own hist
   // "What should I take?" -> what is due from their history; "yes" adds it.
   r = call('R063', ['haan', 'Saffola Gold 5 litre 12 bhej do', 'aur kya lena chahiye mujhe?', 'haan']);
   check('"what should I take?" -> due products from history, "yes" adds them', r.turns[3].en.startsWith('Going by your past orders') && Object.keys(cart(r.c)).length > 1, r.said);
+  // Objections heard on real calls (9 Dec): each answered on the existing paths, nothing pushed.
+  r = call('R042', ['haan', 'kuch discount doge?']);
+  check('"kuch discount doge?" -> no discount, back to the open offer (not "how many?")', r.c.pending.type === 'pitch' && r.c.tools.state.discountAsks.length === 1, r.last.en);
+  r = call('R042', ['haan', 'pichli baar delivery late aayi thi']);
+  check('"delivery was late" is a complaint, not a delivery question', r.sum.complaints.length === 1 && !/deliver on their usual/.test(r.last.en), r.last.en);
+  r = call('R042', ['haan', 'maal expire ho gaya tha pichli baar']);
+  check('"goods had expired" is a complaint', r.sum.complaints.length === 1, r.last.en);
+  r = call('R042', ['haan', 'sochke batata hoon']);
+  check('"I\'ll think and tell you" -> callback, no order', r.c.ended && r.sum.callback && !r.sum.order, r.last.en);
+  r = call('R042', ['haan', 'parachute ka margin kitna hai']);
+  check('margin of a brand -> the pack this shop buys, with its margin', /Parachute 500 ml is \d+ rupees per piece .* earn \d+ rupees/.test(r.last.en), r.last.en);
   // "What did I buy last time?"
   r = call('R063', ['haan', 'pichli baar maine kya liya tha?']);
   check('"what did I buy last time?" -> the last order, then "same again?"', /Your last order, about \d+ days ago/.test(r.last.en) && r.c.pending.type === 'pitch', r.last.en);
