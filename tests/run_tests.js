@@ -240,6 +240,17 @@ section('7. Sales behaviour (talks like a salesperson, from the shop\'s own hist
   check('"I\'ll think and tell you" -> callback, no order', r.c.ended && r.sum.callback && !r.sum.order, r.last.en);
   r = call('R042', ['haan', 'parachute ka margin kitna hai']);
   check('margin of a brand -> the pack this shop buys, with its margin', /Parachute 500 ml is \d+ rupees per piece .* earn \d+ rupees/.test(r.last.en), r.last.en);
+  // "What sells here?" / "anything new?" / "no money" in each language's own script
+  const ASK = { ta: ['இந்த ஏரியால என்ன நல்லா விக்குது?', 'புதுசா ஏதாவது வந்திருக்கா?', 'இப்போ காசு இல்ல'],
+    te: ['మా ఏరియాలో ఏది బాగా అమ్ముడు అవుతుంది?', 'కొత్తది ఏమైనా వచ్చిందా?', 'ఇప్పుడు డబ్బులు లేవు'],
+    kn: ['ನಮ್ಮ ಏರಿಯಾದಲ್ಲಿ ಯಾವುದು ಹೋಗ್ತಿದೆ?', 'ಹೊಸದು ಏನಾದ್ರೂ ಬಂದಿದೆಯಾ?', 'ಈಗ ದುಡ್ಡಿಲ್ಲ'],
+    ml: ['ഇവിടെ എന്താ കൂടുതൽ വിൽക്കുന്നത്?', 'പുതിയ എന്തെങ്കിലും വന്നോ?', 'ഇപ്പോൾ കാശില്ല'],
+    gu: ['અમારા એરિયામાં શું વેચાય છે?', 'કંઈ નવું આવ્યું છે?', 'હમણાં પૈસા નથી'], bn: ['এখানে কী বিক্রি হচ্ছে বেশি?', 'নতুন কিছু এসেছে?', 'এখন টাকা নেই'],
+    or: ['ଏଠି କଣ ବିକୁଛି ବେଶି?', 'କିଛି ନୂଆ ଆସିଛି କି?', 'ଏବେ ଟଙ୍କା ନାହିଁ'], as: ['ইয়াত কি বিক্ৰী হৈছে বেছি?', 'নতুন কিবা আহিছে নেকি?', 'এতিয়া টকা নাই'],
+    hi: ['मेरे एरिया में क्या ज़्यादा बिक रहा है?', 'कुछ नया आया है?', 'अभी पैसे नहीं हैं'], mr: ['माझ्या एरियात काय जास्त विकलं जातं?', 'काही नवीन आलं का?', 'आत्ता पैसे नाहीत'] };
+  const missed = Object.entries(ASK).flatMap(([l, a]) => a.map((t, i) => [l, t, ['areaBest', 'whatsNew', 'noMoney'][i]]))
+    .filter(([l, t, k]) => !parse(t, l).intents.has(k)).map(([l, t]) => l + ': ' + t);
+  check('"what sells here?", "anything new?", "no money" understood in all 10 Indian languages', !missed.length, missed.join(' / '));
   // "What did I buy last time?"
   r = call('R063', ['haan', 'pichli baar maine kya liya tha?']);
   check('"what did I buy last time?" -> the last order, then "same again?"', /Your last order, about \d+ days ago/.test(r.last.en) && r.c.pending.type === 'pitch', r.last.en);
