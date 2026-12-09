@@ -235,6 +235,17 @@
     box.append(card);
     box.append(el('p', 'muted small', 'One suggestion per call, only after the shopkeeper has given their own order.'));
 
+    // What shops around this one buy, and what is new for it: the agent's answers to "what sells
+    // here?" and "anything new?", from Purchase_History.
+    const a = planner.area(r.Retailer_ID), nw = planner.newForShop(r.Retailer_ID);
+    box.append(el('h3', null, `Around this shop: ${a.peers} other shops in ${a.place}`));
+    const ar = el('div', 'cross');
+    ar.append(el('div', null, 'They buy most: ' + a.top.map((x) => `${x.name} (${x.shops} of ${a.peers}${x.has ? ', this shop too' : x.inStock ? '' : ', out at the distributor'})`).join(', ') + '.'));
+    if (a.gaps.length) ar.append(el('div', null, 'Not here yet, in stock: ' + a.gaps.map((x) => `${x.name} (${x.shops} shops; try ${x.qty})`).join(', ') + '.'));
+    if (nw.length) ar.append(el('div', null, `New for this shop (other ${r.Outlet_Type} shops keep it): ` + nw.map((x) => `${x.name} (${x.share}%; try ${x.qty})`).join(', ') + '.'));
+    ar.append(el('div', 'muted small', 'Said only if the shopkeeper asks what sells or what is new; a product they refuse is not offered again in the call.'));
+    box.append(ar);
+
     // Price list at this shop's distributor (tap a row during a call to ask about it).
     const det = el('details', 'prices');
     det.append(el('summary', null, `Price list and stock at ${p.distributor}`));
@@ -704,18 +715,19 @@
     let list;
     switch (P.type) {
       case 'identity': list = ['Haan ji, boliye', 'Who is this?', 'Owner bahar hai, shaam ko call karo', 'Wrong number']; break;
-      case 'pitch': list = ['Haan, bhej do', 'Kya lena chahiye mujhe?', 'Pichli baar kya liya tha?', 'Sirf Parachute 500 ml 10 bhejo', 'Abhi stock bhara hai', 'Busy hoon, baad mein call karo']; break;
+      case 'pitch': list = ['Haan, bhej do', 'Kya lena chahiye mujhe?', 'Pichli baar kya liya tha?', 'Parachute ka stock kam hai', 'Abhi paise nahi hai', 'Abhi stock bhara hai', 'Busy hoon, baad mein call karo']; break;
       case 'askQty': case 'whichForQty': case 'unitClarify': list = ['10', '24 piece', 'Pichli baar jitna', 'Rehne do']; break;
       case 'whichPack': case 'whichProduct': case 'confirmPick':
         list = (P.options || []).map((s) => P.type === 'whichPack' ? catalog.product(s).Pack_Size : catalog.label(s)).concat(P.type === 'confirmPick' ? ['Haan wahi', 'Nahi'] : []); break;
       case 'remind': case 'crossSell': list = ['Haan, daal do', 'Margin kitna milega?', 'Nahi, rehne do']; break;
+      case 'suggest': list = ['Haan, daal do', '3 hi bhejo', 'Nahi, rehne do']; break;
       case 'bigQty': case 'overStock': list = ['Haan', 'Nahi, 20 hi bhejo']; break;
       case 'confirm': list = ['Haan, confirm karo', 'Ek minute, Saffola Gold 1 litre 5 aur add karo', 'Nahi, kuch badalna hai']; break;
       case 'correct': list = ['Quantity 15 kar do', 'Nahi, sab theek hai']; break;
       case 'checkHeard': list = ['Haan sahi', 'Nahi']; break;
-      default: list = ['Bas itna hi', 'Aur kya hai aapke paas?', 'Saffola Gold 1 litre 5 bhej do', 'Total kitna hua?', 'Last week 2 bottle toot ke aaye the', 'Speak in English'];
+      default: list = ['Bas itna hi', 'Mere area mein kya zyada bik raha hai?', 'Kuch naya aaya hai?', 'Saffola Gold 1 litre 5 bhej do', 'Total kitna hua?', 'Last week 2 bottle toot ke aaye the', 'Speak in English'];
     }
-    if (NATIVE_YES[S.call.lang] && ['identity', 'pitch', 'remind', 'crossSell', 'confirm', 'bigQty'].includes(P.type)) list = [NATIVE_YES[S.call.lang]].concat(list);
+    if (NATIVE_YES[S.call.lang] && ['identity', 'pitch', 'remind', 'crossSell', 'suggest', 'confirm', 'bigQty'].includes(P.type)) list = [NATIVE_YES[S.call.lang]].concat(list);
     list.forEach((t) => {
       const b = el('button', null, t);
       b.type = 'button';
