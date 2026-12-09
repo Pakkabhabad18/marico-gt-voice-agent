@@ -279,7 +279,9 @@
   function startCall() {
     if (!S.selected || callRunning()) return;
     if (GT.Voice) GT.Voice.unlock();          // sound must be started from a click
-    S.call = new GT.Conversation({ catalog, planner, retailerId: S.selected, packs, common: GT.common, lang: $('langSelect').value });
+    const last = S.history.filter((x) => x.rid === S.selected).pop();   // the previous call to this shop, if any
+    S.call = new GT.Conversation({ catalog, planner, retailerId: S.selected, packs, common: GT.common, lang: $('langSelect').value,
+      lastCall: last ? { outcome: last.outcome, complaint: !!last.complaint } : null });
     S.turns = [];
     S.toolTimes = [];
     $('transcript').textContent = '';
@@ -571,7 +573,7 @@
     const checks = reviewChecks();
     S.history.push({ at: new Date().toISOString(), rid: S.call.r.Retailer_ID, shop: S.call.r.Retailer_Name, lang: S.call.lang,
       outcome: sum.outcome, value: sum.order ? sum.order.total_inr : 0, order_id: sum.order ? sum.order.order_id : null,
-      length: S.length, followUps: followUps(sum), checks: `${checks.filter((c) => c.ok === true).length}/${checks.filter((c) => c.ok !== null).length}` });
+      length: S.length, followUps: followUps(sum), complaint: (sum.complaints || []).length > 0, checks: `${checks.filter((c) => c.ok === true).length}/${checks.filter((c) => c.ok !== null).length}` });
     saveHistory();
     renderReview();
     renderList();

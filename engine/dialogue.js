@@ -40,6 +40,7 @@
       this.common = o.common;
       this.packs = o.packs;                                   // { en: {...}, hi: {...}, ... }
       this.planner = o.planner;
+      this.lastCall = o.lastCall || null;   // the previous call to this shop, if any: { outcome, complaint }
       this.plan = o.planner.plan(o.retailerId);
       this.r = this.plan.retailer;
       this.tools = new Tools(o.catalog, o.retailerId, { now: o.now });
@@ -177,6 +178,9 @@
     // Opening offer after the person is confirmed, the way a salesperson opens:
     // "Last time you took 12 X and 8 Y, about 11 days ago. Shall I send the same again?"
     _pitch() {
+      // A shop called before: keep the promise made last time ("calling back as you asked").
+      const lc = this.lastCall;
+      if (lc && !this.saidLast) { this.saidLast = true; if (lc.complaint) this._say('lastComplaint'); else if (lc.outcome === 'callback') this._say('callingBack'); }
       const src = this.plan.pitch.length ? this.plan.pitch : this.plan.remind.slice(0, 2);
       const items = src.map((l) => ({ sku: l.sku, qty: l.repeatQty, name: l.name }));
       if (items.length) this._ask({ type: 'pitch', items }, 'pitch', { items, days: Math.min(...src.map((l) => l.daysSince)) });

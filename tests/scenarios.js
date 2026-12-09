@@ -1,6 +1,6 @@
 /* ------------------------------------------------------------------------------------------
  * tests/scenarios.js — the 19 workbook call scenarios (sheet Call_Scenarios, CS01–CS19) as
- * runnable checks, then field calls FC01–FC07: things shopkeepers say on real calls that the
+ * runnable checks, then field calls FC01–FC09: things shopkeepers say on real calls that the
  * workbook does not list (the brief's sample call, "what sells here?", "no money right now").
  *
  * Shared by two places, so both always test the same thing:
@@ -159,6 +159,12 @@
     { id: 'FC07', rid: 'R042', opts: { lang: 'en' }, name: 'Same questions in English', setup: 'what is selling most around here? / anything new?',
       expected: 'Same answers in English', say: ['yes', 'what is selling most around here?', 'no', 'anything new?'],
       checks: (t) => [['area answer', /other shops we supply in Lucknow/.test(t.turns[2].en), t.turns[2].en], ['new product offered', /Something new for your shop/.test(t.last.en), t.last.en]] },
+    { id: 'FC08', rid: 'R042', opts: { lastCall: { outcome: 'callback' } }, name: 'Second call after "call me later"',
+      setup: 'The last call to this shop ended in a callback', expected: 'Says it is calling back as asked, then the usual opening offer',
+      say: ['haan'], checks: (t) => [['keeps the promise, then offers', /^As you asked, I am calling back\. .*Shall I send/.test(t.last.en), t.last.en]] },
+    { id: 'FC09', rid: 'R042', opts: { lastCall: { outcome: 'order_placed', complaint: true } }, name: 'Second call after a complaint',
+      setup: 'The shopkeeper complained on the last call', expected: 'Says the complaint is with the sales officer, then the opening offer',
+      say: ['haan'], checks: (t) => [['mentions the complaint first', /^About the problem you told us last time/.test(t.last.en), t.last.en]] },
   ];
 
   /* Run every scenario. Returns one row per scenario with the workbook's own text attached

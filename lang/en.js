@@ -98,6 +98,8 @@
       suggestAdd: (p) => `You don't keep ${p.name} yet. Shall I add ${p.qty} pieces to try?`,
       areaGap: (p) => `${p.shops} of those shops also take ${p.name}, and you don't keep it yet. Shall I add ${p.qty} pieces to try?`,
       takeUsual: (p) => `Then shall I put the usual ${p.qty} ${p.name}?`,
+      callingBack: () => `As you asked, I am calling back.`,
+      lastComplaint: () => `About the problem you told us last time: it is with our sales officer.`,
       smallerOrder: (p) => `I understand. Then shall I send a small lot, just ${p.qty} ${p.name}, about ${rs(p.value)}? It is the item that runs out first at your shop.`,
       beforeClose: () => `Just one thing before I read back.`,
       bigQty: (p) => `${p.qty} pieces of ${p.name}? That is much more than your usual ${p.usual}, so I want to be sure. Shall I put ${p.qty}?`,
