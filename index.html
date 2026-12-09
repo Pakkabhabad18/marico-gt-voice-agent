@@ -3,10 +3,13 @@
   index.html — the call screen (the only page; GitHub Pages serves it as the live link).
 
   Three columns on a laptop (stacked on a phone):
-    left   = today's call list, best shop to call first
-    middle = the phone call: shop header, call button, conversation, smart replies, mic / type box
-    right  = tabs: the live Order, the Shop (purchase history and why we call),
-             Products (prices, margin, stock) and Details (every tool call + the end-of-call record)
+    left   = today's call list, best shop to call first (filters: overdue / called / do not call)
+    middle = the phone call: shop header with Call / End call / Call again / Next shop,
+             the conversation with a clock on every line, quick replies, mic and type box
+    right  = tabs for the agent and for whoever checks the call afterwards:
+             Order (live), Pre-call (why this shop, score, suggested quantities, cross-sell),
+             Tool log (every action with its result), Record (what goes to the CRM),
+             Review (rule checks, hand-over, all calls this session), Tests (workbook CS01–CS19)
 
   No build step: the scripts at the bottom load in order and each adds itself to window.GT.
   The ?v= number on each file is replaced on every deploy so browsers fetch the new copy.
@@ -24,7 +27,7 @@
       <span class="logo" aria-hidden="true">M</span>
       <div>
         <strong>Marico Mitra</strong>
-        <span class="sub">AI sales calls to kirana shops · 10 Indian languages</span>
+        <span class="sub">AI order calls to kirana shops · 10 Indian languages · workbook data as of 20 Nov 2026</span>
       </div>
     </div>
     <div class="controls">
@@ -42,9 +45,18 @@
   <main class="grid">
     <!-- LEFT: who to call -->
     <section class="panel list" aria-label="Call list">
-      <h2>Today's calls</h2>
+      <div class="list-head">
+        <h2>Today's call list</h2>
+        <span class="muted small">by priority</span>
+      </div>
       <div class="kpis" id="kpis"></div>
-      <input id="search" type="search" placeholder="Search shop, city, language">
+      <input id="search" type="search" placeholder="Search shop, ID, city, language">
+      <div class="filters" id="filters" aria-label="Filter the list">
+        <button data-f="all" aria-pressed="true">All</button>
+        <button data-f="overdue" aria-pressed="false">Overdue</button>
+        <button data-f="called" aria-pressed="false">Called</button>
+        <button data-f="dnc" aria-pressed="false">Do not call</button>
+      </div>
       <ol id="callList" class="calls"></ol>
     </section>
 
@@ -53,14 +65,15 @@
       <div class="shop-head">
         <div class="avatar" id="avatar">?</div>
         <div class="shop-id">
-          <div class="shop-name" id="shopName"></div>
+          <div class="shop-name"><span id="shopName"></span> <span class="rid" id="shopId"></span></div>
           <div class="shop-meta" id="shopMeta"></div>
+          <div class="call-state" id="callState"><i class="dot"></i><span id="callStateText">Ready</span></div>
         </div>
         <div class="call-ctl">
           <select id="langSelect" title="Language the agent opens the call in"></select>
-          <span class="timer" id="timer"></span>
-          <button id="startBtn" class="call-btn">📞 Call</button>
-          <button id="endBtn" class="end-btn" hidden>End</button>
+          <button id="startBtn" class="btn call">📞 Call</button>
+          <button id="endBtn" class="btn end" hidden>End call</button>
+          <button id="nextBtn" class="btn ghost" hidden title="Open the next shop on the list">Next shop →</button>
         </div>
       </div>
       <div class="voice-line" id="langNow"></div>
@@ -71,41 +84,58 @@
 
       <form id="say" class="say" autocomplete="off">
         <button type="button" id="micBtn" class="mic" title="Press and speak; it sends by itself (press again to stop)" disabled>🎤</button>
-        <input id="input" placeholder="Reply as the shopkeeper…" disabled>
+        <input id="input" placeholder="Press Call, then reply as the shopkeeper…" disabled>
         <button id="sendBtn" class="send" disabled>Send</button>
       </form>
     </section>
 
-    <!-- RIGHT: order, shop, products, details -->
-    <section class="panel side" aria-label="Order and shop details">
+    <!-- RIGHT: for the agent during the call, and for whoever checks it afterwards -->
+    <section class="panel side" aria-label="Order and call details">
       <nav class="tabs" role="tablist">
         <button role="tab" data-tab="order" aria-selected="true">Order</button>
-        <button role="tab" data-tab="shop">Shop</button>
-        <button role="tab" data-tab="products">Products</button>
-        <button role="tab" data-tab="details">Details</button>
+        <button role="tab" data-tab="precall">Pre-call</button>
+        <button role="tab" data-tab="tools">Tool log</button>
+        <button role="tab" data-tab="record">Record</button>
+        <button role="tab" data-tab="review">Review</button>
+        <button role="tab" data-tab="tests">Tests</button>
       </nav>
 
       <div class="tab" id="tab-order">
         <div class="order-head"><span>Current order</span><span id="orderState" class="pill">no call</span></div>
         <table class="tbl">
-          <thead><tr><th>Product</th><th class="n">Qty</th><th class="n">Rate</th><th class="n">₹</th></tr></thead>
+          <thead><tr><th>SKU</th><th>Product</th><th class="n">Qty</th><th class="n">Rate</th><th class="n">₹</th></tr></thead>
           <tbody id="orderBody"></tbody>
-          <tfoot><tr><td>Total (billing price)</td><td></td><td></td><td class="n" id="orderTotal">0</td></tr></tfoot>
+          <tfoot><tr><td colspan="4">Total (billing price)</td><td class="n" id="orderTotal">0</td></tr></tfoot>
         </table>
+        <p class="muted small" id="orderNote"></p>
+        <h3>Follow-ups from this call</h3>
         <div id="events" class="events"></div>
       </div>
 
-      <div class="tab" id="tab-shop" hidden></div>
-      <div class="tab" id="tab-products" hidden>
-        <p class="muted small">Prices at this shop's distributor. Margin = MRP − billing price. During a call, tap a product to ask about it.</p>
-        <table class="tbl"><thead><tr><th>Product</th><th class="n">Price</th><th class="n">Margin</th><th class="n">Stock</th></tr></thead>
-          <tbody id="productBody"></tbody></table>
-      </div>
-      <div class="tab" id="tab-details" hidden>
-        <h3>Tool log <small>every action the agent took, with the result</small></h3>
+      <div class="tab" id="tab-precall" hidden></div>
+
+      <div class="tab" id="tab-tools" hidden>
+        <p class="muted small">Every action the agent took, in order, with the tool's answer. The agent changes the order only through these tools, and each tool checks the rules (stock, read-back, no discount).</p>
         <ol id="toolLog" class="tools"></ol>
-        <h3>Call record <small>what goes to the order system / CRM</small></h3>
-        <pre id="summary">Appears when the call ends.</pre>
+      </div>
+
+      <div class="tab" id="tab-record" hidden>
+        <div class="row-btns">
+          <button class="btn small ghost" id="copyRec">Copy</button>
+          <button class="btn small ghost" id="saveRec">Download .json</button>
+          <span class="muted small" id="recState"></span>
+        </div>
+        <pre id="summary">Appears when a call starts.</pre>
+      </div>
+
+      <div class="tab" id="tab-review" hidden></div>
+
+      <div class="tab" id="tab-tests" hidden>
+        <div class="row-btns">
+          <button class="btn small call" id="runTests">Run tests</button>
+          <span class="muted small" id="testSum">The 19 call scenarios from the workbook (sheet Call_Scenarios), each checked against its own pass criteria. Rules only, no AI.</span>
+        </div>
+        <div id="testList"></div>
       </div>
     </section>
   </main>
@@ -133,6 +163,7 @@
   <script src="lang/as.js?v=1"></script>
   <script src="voice/speech_text.js?v=1"></script>
   <script src="voice/voice.js?v=1"></script>
+  <script src="tests/scenarios.js?v=1"></script>
   <script src="app.js?v=1"></script>
 </body>
 </html>

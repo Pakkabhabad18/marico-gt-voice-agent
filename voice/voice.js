@@ -232,15 +232,21 @@
   }
 
   // Which way this page will speak a language: shown on screen so testers know what to expect.
+  /* Which voice will speak this language here, for the line under the call header.
+   * { kind, name, lang }:  sarvam | native (a voice of the language itself)
+   *   latin    that voice could not read the script, so the line is spoken in Latin letters
+   *   fallback a voice of a language with the same script (Marathi -> Hindi, Assamese -> Bengali)
+   *   none     no voice: the English meaning is spoken */
   async function voiceFor(locale) {
-    if (await sarvamOn()) return 'sarvam';
+    if (await sarvamOn()) return { kind: 'sarvam', name: 'Sarvam' };
     const v = await browserVoice(locale);
-    if (v) return 'browser (' + v.name + ')';
+    if (v) return { kind: 'native', name: v.name };
     const lv = latinVoice[locale.slice(0, 2)];
-    if (lv) return 'browser (' + lv.name + ', Latin letters)';
+    if (lv) return { kind: 'latin', name: lv.name };
     const fb = SPEAK_FALLBACK[locale];
-    if (fb && ((await browserVoice(fb.locale)) || latinVoice[fb.locale.slice(0, 2)])) return 'browser-' + fb.locale.slice(0, 2);
-    return 'none';
+    const fv = fb && ((await browserVoice(fb.locale)) || latinVoice[fb.locale.slice(0, 2)]);
+    if (fv) return { kind: 'fallback', name: fv.name, lang: fb.locale.slice(0, 2) };
+    return { kind: 'none' };
   }
 
   // ===================== listening =====================

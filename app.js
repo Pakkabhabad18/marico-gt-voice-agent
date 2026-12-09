@@ -2,14 +2,18 @@
  * app.js — connects the call screen (index.html) to the engine.
  *
  * On the screen:
- *   left    Call list. The planner scores all 100 shops; the most overdue / valuable come first.
- *           Do-not-call shops stay at the bottom and cannot be called.
- *   middle  The phone call. Before the call: what we know about the shop and how to try it.
- *           During the call: Marico Mitra's lines (with the English meaning), the shopkeeper's
- *           replies, a green ✓ note for every action (order line added, complaint logged...),
- *           and quick-reply chips that follow the question the agent just asked.
- *   right   Order (live), Shop (purchase history and why we call), Products (price, margin,
- *           stock at this shop's distributor), Details (every tool call + the final record).
+ *   left    Call list. The planner scores all 100 shops (0-100); the most urgent come first.
+ *           Filters: overdue, called in this session, do-not-call (those can never be called).
+ *   middle  The phone call. Header: the shop, its call state and clock, Call / End call /
+ *           Call again / Next shop. Then Marico Mitra's lines (with the English meaning) and the
+ *           shopkeeper's replies, each with the call clock; a ✓ note for every action; quick replies.
+ *   right   Order        the live order and the follow-ups the call created
+ *           Pre-call     why this shop now: score parts, suggested quantities, the one cross-sell
+ *           Tool log     every tool call with its answer
+ *           Record       the call record that would go to the order system / CRM (copy, download)
+ *           Review       for whoever checks the call afterwards: rule checks, hand-over to the
+ *                        sales officer, and every call made in this browser
+ *           Tests        the 19 workbook scenarios, run in the browser
  *
  * Who understands the shopkeeper (top right):
  *   Rules  word lists only. Always works, no internet or keys.
@@ -31,16 +35,22 @@
   const catalog = new GT.Catalog(window.MARICO_DATA);
   const planner = new GT.Planner(catalog);
   const LANG_CODE = GT.Conversation.LANG_CODE;
+  const AS_OF = new Date(window.MARICO_DATA.meta.as_of + 'T12:00:00');   // "today" in the workbook
+  const HISTORY_KEY = 'marico-mitra-calls';                               // calls made in this browser
 
   // ---------- screen state ----------
   const S = {
     list: planner.callList(),  // every shop's plan, best first
+    filter: 'all',
     selected: null,            // Retailer_ID shown in the middle
-    call: null,                // the running Conversation
+    call: null,                // the running (or last) Conversation
+    turns: [],                 // agent turns of that call (for the review checks)
+    toolTimes: [],             // call clock at which each tool call happened
     mode: 'auto',
     busy: false,               // waiting for a reply (stops double sends)
-    started: 0,                // call start time, for the timer
+    started: 0, length: '',    // call start time and final length
     aiOn: false,               // AI reachable
+    history: loadHistory(),    // [{at, rid, shop, outcome, value, ...}]
   };
 
   // Small helper: element with a class and text (text is never parsed as HTML).
@@ -51,16 +61,26 @@
     return e;
   }
   const rupees = (n) => '₹' + Number(n).toLocaleString('en-IN');
+  const human = (s) => String(s || '').replace(/_/g, ' ');
+  const dateText = (d) => d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+  // Call clock "mm:ss" since the call started.
+  function clock() {
+    const s = S.started ? Math.floor((Date.now() - S.started) / 1000) : 0;
+    return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+  }
+  function loadHistory() { try { return JSON.parse(localStorage.getItem(HISTORY_KEY)) || []; } catch (e) { return []; } }
+  function saveHistory() { try { localStorage.setItem(HISTORY_KEY, JSON.stringify(S.history.slice(-200))); } catch (e) { /* private mode */ } }
+  const lastCall = (rid) => S.history.filter((h) => h.rid === rid).pop();
 
   // ================= left: call list =================
   function renderKpis() {
     const toCall = S.list.filter((p) => !p.skip);
-    const dnc = S.list.length - toCall.length;
     // Likely order value if every shop takes its opening offer + reminders (in lakh rupees).
     const value = toCall.reduce((s, p) => s + p.pitchValue, 0);
     const box = $('kpis');
     box.textContent = '';
-    [[toCall.length, 'to call'], ['₹' + (value / 100000).toFixed(1) + 'L', 'likely orders'], [dnc, 'do not call']].forEach(([n, t]) => {
+    [[toCall.length, 'to call'], [toCall.filter((p) => p.status === 'overdue').length, 'overdue'],
+      ['₹' + (value / 100000).toFixed(1) + 'L', 'likely orders'], [S.list.length - toCall.length, 'do not call']].forEach(([n, t]) => {
       const k = el('div', 'kpi');
       k.append(el('b', null, String(n)), el('span', null, t));
       box.append(k);
@@ -71,41 +91,52 @@
     const q = $('search').value.trim().toLowerCase();
     const ol = $('callList');
     ol.textContent = '';
-    S.list.forEach((p, i) => {
-      const r = p.retailer;
+    S.list.forEach((p) => {
+      const r = p.retailer, done = lastCall(r.Retailer_ID);
       if (q && !`${r.Retailer_Name} ${r.City} ${r.Preferred_Language} ${r.Retailer_ID}`.toLowerCase().includes(q)) return;
+      if (S.filter === 'overdue' && (p.skip || p.status !== 'overdue')) return;
+      if (S.filter === 'called' && !done) return;
+      if (S.filter === 'dnc' && !p.skip) return;
       const li = el('li', (p.skip ? 'skip ' : '') + (r.Retailer_ID === S.selected ? 'sel' : ''));
-      li.append(el('span', 'name', `${i + 1}. ${r.Retailer_Name}`));
-      li.append(p.skip ? el('span', 'tag bad', 'Do not call') : el('span', 'score', String(p.score)));
-      li.append(el('span', 'meta', `${r.City} · ${r.Preferred_Language} · ${p.pitch.length ? 'due now' : 'not due'}`));
-      li.title = 'Priority score: how overdue the shop is + likely order value';
+      const name = el('span', 'name');
+      name.append(el('span', 'rid', r.Retailer_ID), ' ' + r.Retailer_Name);
+      li.append(name, p.skip ? el('span', 'tag bad', 'Do not call') : el('span', 'score', String(p.score)));
+      const meta = el('span', 'meta', `${r.City} · ${r.Preferred_Language} · ${r.Preferred_Calling_Window} `);
+      if (done) meta.append(el('span', 'tag ' + (done.outcome === 'order_placed' ? 'ok' : ''), '✓ ' + (OUTCOME[done.outcome] || human(done.outcome))));
+      else if (!p.skip) meta.append(el('span', 'tag ' + (p.status === 'overdue' ? 'due' : ''), p.status));
+      li.append(meta);
+      li.title = p.skip ? 'Do_Not_Call_Flag = Yes in the workbook' : 'Priority score 0-100: see the Pre-call tab for how it is made';
       li.onclick = () => { if (!callRunning()) select(r.Retailer_ID); };
       ol.append(li);
     });
+    if (!ol.children.length) ol.append(el('li', 'empty muted', 'No shop matches.'));
   }
 
   // ================= selecting a shop =================
   function select(rid) {
     S.selected = rid;
+    S.call = null;
+    S.started = 0;
     const p = planner.plan(rid), r = p.retailer;
     $('avatar').textContent = r.Retailer_Name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
     $('shopName').textContent = r.Retailer_Name;
-    $('shopMeta').textContent = `${r.City}, ${r.State} · ${r.Outlet_Type} · ${r.Preferred_Language} · best time ${r.Preferred_Calling_Window}`;
+    $('shopId').textContent = r.Retailer_ID;
+    $('shopMeta').textContent = `${r.City}, ${r.State} · ${r.Preferred_Language} · ${r.Outlet_Type} · Distributor ${r.Distributor_ID} · Calls ${r.Preferred_Calling_Window}`;
     $('langSelect').value = LANG_CODE[r.Preferred_Language] || 'en';
-    $('startBtn').disabled = !!p.skip;
-    $('startBtn').title = p.skip ? 'This shop asked not to be called' : 'Start the call';
-    $('timer').textContent = '';
+    const done = lastCall(rid);
+    setState(p.skip ? 'blocked' : 'ready', p.skip ? 'Do not call (Do_Not_Call_Flag in the workbook)'
+      : done ? `Called earlier: ${OUTCOME[done.outcome] || human(done.outcome)} · ready to call again` : `Ready · priority ${p.score}/100 · ${p.status}`);
+    setButtons('ready', !!p.skip);
     renderIntro(p);
-    renderShop(p);
-    renderProducts(p);
+    renderPrecall(p);
     renderOrder({ cart: [], total: 0 });
-    $('orderState').textContent = 'no call';
-    $('orderState').className = 'pill';
-    $('events').textContent = '';
     $('toolLog').textContent = '';
-    $('summary').textContent = 'Appears when the call ends.';
+    $('summary').textContent = 'Appears when a call starts.';
+    $('recState').textContent = '';
     $('langNow').textContent = '';
+    $('langNow').className = 'voice-line';
     $('chips').textContent = '';
+    renderReview();
     renderList();
   }
 
@@ -119,81 +150,110 @@
     const ul = el('ul');
     (p.skip ? [p.skip] : p.reasons).forEach((t) => ul.append(el('li', null, t)));
     why.append(ul);
-    const how = el('div', 'card');
+    const how = el('div', 'card soft');
     how.append(el('b', null, 'How to try it'));
     const ol = el('ol');
     ['Press 📞 Call. Marico Mitra greets the shop and checks who is speaking.',
       'Reply as the shopkeeper: type, tap a quick reply, or press 🎤 and speak (Chrome / Edge).',
-      'Try anything: "what should I order?", "what did I buy last time?", the price or margin of a product, change a quantity, a complaint, "call me in the evening", or switch language.',
-      'Watch the order build on the right. Shop and Products show what the agent knows.'].forEach((t) => ol.append(el('li', null, t)));
+      'Try anything: "what should I order?", "what did I buy last time?", a price or margin, change a quantity, a complaint, "call me in the evening", or switch language.',
+      'Watch the order build on the right. After the call, Review checks the call against the rules.'].forEach((t) => ol.append(el('li', null, t)));
     how.append(ol);
     wrap.append(why, how);
     box.append(wrap);
   }
 
-  // Right "Shop" tab: the facts, the purchase history, and this call's plan (from the planner).
-  function renderShop(p) {
-    const r = p.retailer, box = $('tab-shop');
+  // ================= right: Pre-call tab =================
+  /* Everything the planner worked out before the phone rings, so the agent (or a person) can see
+   * why this shop is called, what will be offered and why. All of it is arithmetic on the workbook. */
+  function renderPrecall(p) {
+    const r = p.retailer, box = $('tab-precall');
     box.textContent = '';
+    const top = p.lines.slice().sort((a, b) => b.dueRatio - a.dueRatio)[0];
+
+    const dec = el('div', 'decision ' + (p.skip ? 'bad' : p.status === 'overdue' ? 'warn' : ''));
+    dec.append(el('b', null, p.skip ? 'Decision: do not call' : `Decision: call today · priority ${p.score}/100`));
+    dec.append(el('div', 'small', p.skip ? 'Do_Not_Call_Flag is "Yes" in Retailer_Master.'
+      : `${p.status === 'overdue' ? 'Overdue' : 'Due'}: ${top.name} was last bought ${top.daysSince} days ago; the shop buys every ${r.Purchase_Frequency_Days} days. ` +
+        `Typical order ${rupees(r.Typical_Order_Value_INR)}. Calling window ${r.Preferred_Calling_Window}.`));
+    box.append(dec);
+
     const dl = el('dl', 'facts');
-    [['Shop', `${r.Retailer_Name} (${r.Retailer_ID})`], ['Type', `${r.Outlet_Type}, ${r.Retailer_Segment} segment`],
-      ['Distributor', p.distributor], ['Best time', r.Preferred_Calling_Window], ['Buys every', `${r.Purchase_Frequency_Days} days`],
-      ['Usual order', rupees(r.Typical_Order_Value_INR)], ['Likes', r.Preferred_Brands || '-'], ['Priority', `${p.score} / call ${p.skip ? 'blocked' : 'today'}`]]
-      .forEach(([k, v]) => { dl.append(el('dt', null, k), el('dd', null, v)); });
+    [['Shop', `${r.Retailer_Name} (${r.Retailer_ID}), ${r.City}`], ['Type', `${r.Outlet_Type}, segment ${r.Retailer_Segment}`],
+      ['Language', r.Preferred_Language], ['Distributor', p.distributor], ['Monthly sales', rupees(r.Estimated_Monthly_Sales_INR)],
+      ['Likes', r.Preferred_Brands || '-']].forEach(([k, v]) => { dl.append(el('dt', null, k), el('dd', null, v)); });
     box.append(dl);
 
-    box.append(el('h3', null, 'Purchase history'));
-    const t = el('table', 'tbl');
-    const head = el('tr');
-    ['Product', 'Last', 'Avg/mo', 'Days ago', 'Stock'].forEach((h, i) => head.append(el('th', i ? 'n' : null, h)));
-    const thead = el('thead');
-    thead.append(head);
-    t.append(thead);
-    const tb = el('tbody');
-    p.lines.forEach((l) => {
+    // Score: four parts, each 0-100, weighted.
+    box.append(el('h3', null, 'How the priority score is made'));
+    const st = table(['Part', 'Weight', 'Score'], [0, 1, 1]);
+    p.scoreParts.forEach((x) => {
       const tr = el('tr');
-      const name = el('td', null, l.name);
-      if (l.due) name.append(' ', el('span', 'tag due', 'due'));
-      const days = el('td', 'n');
-      days.append(String(l.daysSince));
-      const bar = el('div', 'bar'), fill = el('i');
-      fill.style.width = Math.min(100, l.dueRatio * 100) + '%';     // how far into its usual buying gap
-      bar.append(fill);
-      days.append(bar);
-      tr.append(name, el('td', 'n', `${l.last}`), el('td', 'n', String(l.avgMonthly)), days,
-        el('td', 'n', l.stock > 0 ? String(l.stock) : 'out'));
-      tr.title = l.why;
-      tb.append(tr);
+      const v = el('td', 'n');
+      v.append(String(x.value), meter(x.value));
+      tr.append(el('td', null, x.label), el('td', 'n', x.weight + '%'), v);
+      st.body.append(tr);
     });
-    t.append(tb);
-    box.append(t);
+    box.append(st.t);
 
-    box.append(el('h3', null, 'Plan for this call'));
-    const plan = [];
-    if (p.pitch.length) plan.push(`Open with: same as last time, ${p.pitch.map((l) => `${l.repeatQty} × ${l.name}`).join(', ')}`);
-    if (p.remind.length) plan.push(`Remind before closing: ${p.remind.slice(0, 3).map((l) => l.name).join(', ')}`);
-    if (p.crossSell) plan.push(`One suggestion: ${p.crossSell.name} — ${p.crossSell.why}. ${p.crossSell.peerShare}% of ${p.crossSell.outletType} shops stock it; margin ${rupees(p.crossSell.margin)}/piece`);
-    if (p.blocked.length) plan.push(`Out of stock at ${p.distributor}: ${p.blocked.map((l) => l.name).join(', ')} (offer a substitute)`);
-    if (!plan.length) plan.push('Nothing due: ask what they need.');
-    plan.forEach((t) => box.append(el('p', 'reason', '• ' + t)));
-  }
+    // Suggested quantities, one row per product the shop buys.
+    box.append(el('h3', null, 'Suggested quantities'));
+    // Plan for each line: offered first (open), reminded before closing, or out of stock (offer a substitute).
+    const plan = (l) => p.pitch.includes(l) ? ['open', 'open'] : p.remind.some((x) => x.sku === l.sku) ? ['remind', 'remind'] : l.due && l.stock === 0 ? ['oos', 'out'] : ['', ''];
+    const qt = table(['Product', 'Last', 'Prev', 'Avg/mo', 'Days', 'Suggest', 'Stock', 'Plan'], [0, 1, 1, 1, 1, 1, 1, 0]);
+    p.lines.forEach((l) => {
+      const tr = el('tr', l.due ? '' : 'dim');
+      const [cls, word] = plan(l);
+      const stock = el('td', 'n' + (l.stock === 0 ? ' bad' : l.stockStatus === 'Low stock' ? ' warn' : ''), l.stock === 0 ? '0 (out)' : l.stockStatus === 'Low stock' ? `${l.stock} (low)` : String(l.stock));
+      const pl = el('td');
+      if (word) pl.append(el('span', 'tag ' + cls, word));
+      tr.append(el('td', null, catalog.spoken(l.sku).short), el('td', 'n', String(l.last)), el('td', 'n', String(l.previous)), el('td', 'n', String(l.avgMonthly)),
+        el('td', 'n', String(l.daysSince)), el('td', 'n b', l.stock ? String(l.suggested) : '-'), stock, pl);
+      tr.title = l.name + ': ' + l.why + (l.substitutes.length ? '; substitute: ' + l.substitutes.map((s) => catalog.label(s.sku || s)).join(', ') : '');
+      qt.body.append(tr);
+    });
+    box.append(qt.t);
+    box.append(el('p', 'muted small', 'Suggest = (2 × average monthly + last order) ÷ 3, never above the distributor\'s stock. ' +
+      'Plan: open = offered first (same as the last order), remind = offered before closing, out = out of stock, a substitute is offered. Grey rows are not due yet. Hover a row for the full name and reason.'));
 
-  // Right "Products" tab: all 20 products at this shop's distributor. Tapping one asks about it.
-  function renderProducts(p) {
-    const tb = $('productBody');
-    tb.textContent = '';
+    // The one cross-sell, and whether the workbook's hint was used.
+    box.append(el('h3', null, 'Cross-sell for this call'));
+    const cs = p.crossSell, card = el('div', 'cross');
+    if (cs) {
+      card.append(el('b', null, `${cs.name}, ${cs.qty} pieces`));
+      card.append(el('div', null, `${cs.why}. Margin ${rupees(cs.margin)} a piece; ${cs.peerShare}% of other ${cs.outletType} shops stock it.`));
+    } else card.append(el('b', null, 'No cross-sell this call'));
+    card.append(el('div', 'muted small', `Workbook hint: "${r.Cross_Sell_Opportunity || 'none'}" → ` +
+      (cs && cs.fromLabel ? 'used: the purchase history agrees.' : cs ? 'not used as is: the history does not support it, so the suggestion comes from what the shop buys.'
+        : 'not used: the history does not support it or the distributor has no stock.')));
+    box.append(card);
+    box.append(el('p', 'muted small', 'One suggestion per call, only after the shopkeeper has given their own order.'));
+
+    // Price list at this shop's distributor (tap a row during a call to ask about it).
+    const det = el('details', 'prices');
+    det.append(el('summary', null, `Price list and stock at ${p.distributor}`));
+    const pt = table(['Product', 'Price', 'MRP', 'Margin', 'Stock'], [0, 1, 1, 1, 1]);
     catalog.products.forEach((x) => {
       const stock = catalog.stockFor(p.distributor, x.SKU_ID).units;
       const tr = el('tr', 'click');
-      const name = el('td', null, catalog.label(x.SKU_ID));
-      name.append(el('div', 'sub', `MRP ${rupees(x.MRP_INR)}`));
-      tr.append(name, el('td', 'n', rupees(x.Distributor_Billing_Price_INR)), el('td', 'n', rupees(x.MRP_INR - x.Distributor_Billing_Price_INR)),
-        el('td', 'n', stock > 0 ? String(stock) : 'out'));
+      tr.append(el('td', null, catalog.label(x.SKU_ID)), el('td', 'n', rupees(x.Distributor_Billing_Price_INR)), el('td', 'n', rupees(x.MRP_INR)),
+        el('td', 'n', rupees(x.MRP_INR - x.Distributor_Billing_Price_INR)), el('td', 'n' + (stock ? '' : ' bad'), stock > 0 ? String(stock) : 'out'));
       tr.title = 'During a call: ask the agent about this product';
       tr.onclick = () => { if (callRunning()) send(`${catalog.label(x.SKU_ID)} ka rate kya hai?`); };
-      tb.append(tr);
+      pt.body.append(tr);
     });
+    det.append(pt.t);
+    box.append(det);
   }
+
+  // Table with a header row; numeric columns (flag 1) are right-aligned.
+  function table(heads, numeric) {
+    const t = el('table', 'tbl'), thead = el('thead'), tr = el('tr'), body = el('tbody');
+    heads.forEach((h, i) => tr.append(el('th', numeric[i] ? 'n' : null, h)));
+    thead.append(tr);
+    t.append(thead, body);
+    return { t, body };
+  }
+  function meter(v) { const b = el('div', 'bar'), i = el('i'); i.style.width = Math.max(0, Math.min(100, v)) + '%'; b.append(i); return b; }
 
   // ================= the call =================
   const callRunning = () => S.call && !S.call.ended;
@@ -201,33 +261,62 @@
   function startCall() {
     if (!S.selected || callRunning()) return;
     S.call = new GT.Conversation({ catalog, planner, retailerId: S.selected, packs, common: GT.common, lang: $('langSelect').value });
+    S.turns = [];
+    S.toolTimes = [];
     $('transcript').textContent = '';
     $('toolLog').textContent = '';
-    $('events').textContent = '';
-    $('summary').textContent = 'Appears when the call ends.';
     S.started = Date.now();
     S.lastLang = null;
+    setButtons('in');
     tick();
-    setInCall(true);
     addNote('Calling ' + S.call.r.Retailer_Name + '…');
     showAgent(S.call.start());
     $('input').focus();
   }
 
-  // Call timer (mm:ss) in the shop header.
+  // Header state line: grey dot = ready, green pulsing = in a call, dark = ended.
+  function setState(kind, text) {
+    $('callState').className = 'call-state ' + kind;
+    $('callStateText').textContent = text;
+  }
   function tick() {
-    if (!S.started) return;
-    const s = Math.floor((Date.now() - S.started) / 1000);
-    $('timer').textContent = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
-    if (callRunning()) setTimeout(tick, 1000);
+    if (!callRunning()) return;
+    const pack = packs[S.call.lang] || packs.en;
+    setState('in', `In call ${clock()} · speaking ${pack.name}`);
+    setTimeout(tick, 1000);
+  }
+
+  // ready: Call · in: End call · ended: Call again + Next shop.
+  function setButtons(stage, blocked) {
+    const on = stage === 'in';
+    $('startBtn').hidden = on;
+    $('startBtn').textContent = stage === 'ended' ? '📞 Call again' : '📞 Call';
+    $('startBtn').disabled = !!blocked;
+    $('startBtn').title = blocked ? 'This shop asked not to be called' : 'Start the call';
+    $('endBtn').hidden = !on;
+    $('nextBtn').hidden = stage !== 'ended';
+    $('input').disabled = !on;
+    $('sendBtn').disabled = !on;
+    $('langSelect').disabled = on;
+    $('input').placeholder = on ? 'Reply as the shopkeeper…' : stage === 'ended' ? 'Call ended. Call again or open the next shop.' : 'Press Call, then reply as the shopkeeper…';
+    $('micBtn').disabled = !on || !(GT.Voice && GT.Voice.canListen());
+    if (!on && GT.Voice) GT.Voice.stopListening();
   }
 
   function hangUp() {
     if (!callRunning()) return;
     S.call.tools.end_call('hung_up');
     S.call.ended = true;
+    if (GT.Voice) GT.Voice.stop();
     addNote('Call ended by the tester.');
     finishCall();
+  }
+
+  // Next shop on the list that has not been called in this session.
+  function nextShop() {
+    const i = S.list.findIndex((p) => p.retailer.Retailer_ID === S.selected);
+    const next = S.list.slice(i + 1).concat(S.list.slice(0, i)).find((p) => !p.skip && !lastCall(p.retailer.Retailer_ID));
+    if (next) select(next.retailer.Retailer_ID);
   }
 
   /* The shopkeeper's reply: who understands it (rules or AI), the agent's reply, then show it. */
@@ -237,7 +326,7 @@
     S.busy = true;
     $('input').value = '';
     $('chips').textContent = '';
-    addMsg('retailer', text, null, S.listening ? `Shopkeeper · heard by mic${confidence ? ' (' + Math.round(confidence * 100) + '% sure)' : ''}` : 'Shopkeeper');
+    addMsg('retailer', text, null, S.listening ? `Shopkeeper · mic${confidence ? ' ' + Math.round(confidence * 100) + '% sure' : ''}` : 'Shopkeeper');
     try {
       const turn = await reply(text, confidence);
       await naturalise(turn, text);
@@ -284,16 +373,16 @@
   }
 
   // ---------- showing turns ----------
-  function addMsg(who, text, en, sub, extra) {
+  // One bubble: who + call clock on top, the line, the English meaning under other languages.
+  function addMsg(who, text, en, label, extra) {
     const box = $('transcript');
     const m = el('div', 'msg ' + who);
-    if (sub) {
-      const w = el('div', 'who', sub);
-      if (extra) w.append(el('span', 'ai', extra));
-      m.append(w);
-    }
-    m.append(el('div', null, text));
-    if (en && en !== text) m.append(el('div', 'en', en));   // English meaning under other languages
+    const head = el('div', 'who');
+    head.append(el('b', null, label));
+    if (extra) head.append(el('span', 'ai', extra));
+    head.append(el('span', 'time', clock()));
+    m.append(head, el('div', 'text', text));
+    if (en && en !== text) m.append(el('div', 'en', en));
     box.append(m);
     box.scrollTop = box.scrollHeight;
   }
@@ -314,7 +403,7 @@
         case 'remove_line': if (r.ok !== false) text = `Removed ${name(a.sku)}`; break;
         case 'clear_cart': text = 'Order cleared'; break;
         case 'read_back': text = `Order read back: ${r.lines.length} line${r.lines.length === 1 ? '' : 's'}, ${rupees(r.total)}`; break;
-        case 'confirm_order': if (r.ok && !r.duplicate) text = `Order ${r.order_id} sent to distributor ${S.call.tools.dist}`; else if (!r.ok) { text = 'Not placed: ' + r.error.replace(/_/g, ' '); warn = true; } break;
+        case 'confirm_order': if (r.ok && !r.duplicate) text = `Order ${r.order_id} sent to distributor ${S.call.tools.dist}`; else if (!r.ok) { text = 'Not placed: ' + human(r.error); warn = true; } break;
         case 'schedule_callback': text = `Callback booked: ${r.when}`; break;
         case 'log_complaint': text = `Complaint ${r.id} logged for the sales officer`; warn = true; break;
         case 'request_human': text = 'Sales officer will call back'; break;
@@ -330,122 +419,255 @@
 
   function showAgent(turn) {
     const pack = packs[turn.lang] || packs.en;
+    S.turns.push(turn);
     actionNotes(turn.tools);
-    const how = S.lastAI ? 'understood by ' + S.lastAI : '';
-    const extra = turn.spokenBy === 'AI' ? 'AI-spoken' : null;
-    addMsg('agent', turn.text, turn.en, `Marico Mitra · ${pack.name}${how ? ' · ' + how : ''}`, extra);
+    const how = S.lastAI ? ' · understood by ' + S.lastAI : '';
+    addMsg('agent', turn.text, turn.en, `Marico Mitra · ${pack.name}${how}`, turn.spokenBy === 'AI' ? 'AI-spoken' : null);
     if (turn.spokenBy && turn.spokenBy !== 'AI') addNote(turn.spokenBy);
     renderOrder(turn);
     renderTools(turn.tools);
+    renderRecord();
     renderChips(turn);
     if (turn.lang !== S.lastLang) { S.lastLang = turn.lang; showVoice(pack); }
     if ($('speakToggle').checked && GT.Voice) GT.Voice.speak(turn.text, pack.locale, { en: turn.en }).catch(() => {});
   }
 
-  // "Speaking Tamil · Sarvam voice" so the tester knows how this language will sound here.
+  /* The line under the header says which voice speaks this language here, and says plainly when
+   * it is not a voice of the language itself (e.g. a Hindi voice reading a Marathi line). */
   async function showVoice(pack) {
-    const label = `Speaking ${pack.name}${pack.native && pack.code !== 'en' ? ' (' + pack.native + ')' : ''}`;
-    $('langNow').textContent = label;
+    const line = $('langNow');
+    line.textContent = `🔊 Speaking ${pack.name}`;
+    line.className = 'voice-line';
     if (!GT.Voice) return;
-    const how = await GT.Voice.voiceFor(pack.locale);
-    const words = how === 'sarvam' ? 'Sarvam voice' : how.startsWith('browser (') ? 'browser voice ' + how.slice(8)
-      : how === 'browser-bn' ? 'Bengali voice (same script)' : how === 'browser-hi' ? 'Hindi voice (same script)'
-      : 'no voice for it in this browser: the English meaning is spoken';
-    $('langNow').textContent = `${label} · ${words}`;
-    // This browser cannot choose a voice: everything comes out in the computer's default voice.
-    if (how !== 'sarvam' && GT.Voice.fixedVoice()) {
-      $('langNow').textContent = `${label} · this built-in browser only has the computer's default voice. For the real voice, open this page in Chrome or Edge.`;
-      $('langNow').classList.add('warn');
-    } else $('langNow').classList.remove('warn');
+    const v = await GT.Voice.voiceFor(pack.locale);
+    const names = { hi: 'Hindi', bn: 'Bengali' };
+    const edge = 'Microsoft Edge has natural voices for most Indian languages.';
+    let text, warn = false;
+    if (GT.Voice.fixedVoice() && v.kind !== 'sarvam') { text = `This built-in browser only has the computer's default voice. For the real voice, open this page in Chrome or Edge.`; warn = true; }
+    else if (v.kind === 'sarvam') text = `Sarvam ${pack.name} voice`;
+    else if (v.kind === 'native') text = `${pack.name} voice: ${v.name}`;
+    else if (v.kind === 'latin') { text = `${v.name} cannot read ${pack.native || pack.name} letters here, so it reads the line in Latin letters. ${edge}`; warn = true; }
+    else if (v.kind === 'fallback') { text = `${v.name}: a ${names[v.lang] || v.lang} voice reading the ${pack.name} line (same script). This browser has no ${pack.name} voice. ${edge}`; warn = true; }
+    else { text = `No ${pack.name} voice in this browser, so the English meaning is spoken. ${edge}`; warn = true; }
+    line.textContent = `🔊 ${pack.name}${pack.native && pack.code !== 'en' ? ' (' + pack.native + ')' : ''} · ${text}`;
+    line.className = 'voice-line' + (warn ? ' warn' : '');
   }
 
-  // Right "Order" tab: the lines, the stage, and anything logged for follow-up.
+  // ================= right: Order tab =================
   function renderOrder(turn) {
     const body = $('orderBody');
     body.textContent = '';
     (turn.cart || []).forEach((l) => {
       const tr = el('tr');
-      tr.append(el('td', null, l.name), el('td', 'n', String(l.qty)), el('td', 'n', rupees(l.price || catalog.product(l.sku).Distributor_Billing_Price_INR)), el('td', 'n', rupees(l.amount)));
+      tr.append(el('td', 'mono', l.sku), el('td', null, l.name), el('td', 'n', String(l.qty)),
+        el('td', 'n', rupees(l.price || catalog.product(l.sku).Distributor_Billing_Price_INR)), el('td', 'n', rupees(l.amount)));
       body.append(tr);
     });
-    if (!(turn.cart || []).length) { const tr = el('tr'); const td = el('td', 'muted', 'Nothing yet'); td.colSpan = 4; tr.append(td); body.append(tr); }
+    if (!(turn.cart || []).length) { const tr = el('tr'); const td = el('td', 'muted', 'No items yet'); td.colSpan = 5; tr.append(td); body.append(tr); }
     $('orderTotal').textContent = rupees(turn.total || 0);
-    if (!S.call) return;
-
-    const st = S.call.tools.state, pill = $('orderState');
+    const pill = $('orderState'), ev = $('events');
+    ev.textContent = '';
+    if (!S.call) {
+      pill.textContent = 'no call'; pill.className = 'pill';
+      $('orderNote').textContent = `Prices are the distributor billing price at ${planner.plan(S.selected).distributor}, stock as of ${dateText(AS_OF)}. Lines appear as the agent books them.`;
+      ev.append(el('p', 'muted small', 'None yet.'));
+      return;
+    }
+    const st = S.call.tools.state;
     if (st.order) { pill.textContent = `confirmed · ${st.order.order_id}`; pill.className = 'pill good'; }
     else if (st.readBackVersion === st.version && st.cart.length) { pill.textContent = 'read back, waiting for yes'; pill.className = 'pill warn'; }
     else if (st.cart.length) { pill.textContent = 'building'; pill.className = 'pill'; }
     else { pill.textContent = S.call.ended ? 'no order' : 'empty'; pill.className = 'pill'; }
-
-    const sum = S.call.summary(), ev = $('events');
-    ev.textContent = '';
-    const add = (t) => ev.append(el('div', 'event', t));
-    (sum.complaints || []).forEach((c) => add(`Complaint ${c.id}: "${c.text}" → ${c.route}`));
-    if (sum.callback) add(`Callback: ${sum.callback.when} (${sum.callback.reason.replace(/_/g, ' ')})`);
-    if (sum.human) add('Sales officer to call back');
-    (sum.discount_requests || []).forEach((d) => add(`Discount asked: "${d.text}"`));
-    (sum.backorders || []).forEach((b) => add(`Back-order: ${b.qty} × ${catalog.label(b.sku)}`));
-    (sum.insights || []).forEach((i) => add(`Market note (${i.kind}): "${i.text}"`));
-    if (sum.do_not_call) add('Do-not-call: never call this number again');
+    const rows = followUps(S.call.summary());
+    rows.forEach((t) => ev.append(el('div', 'event', t)));
+    if (!rows.length) ev.append(el('p', 'muted small', 'None yet.'));
   }
 
-  // Right "Details" tab: one line per tool call, e.g. "set_line sku=P001 qty=20 → ok".
+  // What someone must do after the call (sales officer, distributor). Used by Order, the end card and Review.
+  function followUps(sum) {
+    const rows = [];
+    if (sum.callback) rows.push(`Call back: ${sum.callback.when} (${human(sum.callback.reason)})`);
+    (sum.complaints || []).forEach((c) => rows.push(`Complaint ${c.id}: "${String(c.text).slice(0, 80)}" → ${c.route}`));
+    (sum.backorders || []).forEach((b) => rows.push(`Short on stock: ${b.qty} × ${catalog.label(b.sku)}, follow up with the distributor`));
+    if (sum.human) rows.push('Sales officer asked to call back');
+    if (sum.do_not_call) rows.push('Marked do-not-call: never call this number again');
+    (sum.insights || []).forEach((i) => rows.push(`Market note (${human(i.kind)}): "${String(i.text).slice(0, 80)}"`));
+    (sum.discount_requests || []).forEach((d) => rows.push(`Discount asked, not given: "${String(d.text).slice(0, 60)}"`));
+    return rows;
+  }
+
+  // ================= right: Tool log tab =================
   function renderTools(list) {
     const ol = $('toolLog');
     list.forEach((t) => {
       const r = t.result || {};
-      const args = Object.entries(t.args || {}).map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' ');
-      let out = r.ok === false ? r.error + (r.available != null ? ` (${r.available} left)` : '') : 'ok';
-      if (r.order_id) out = `${r.duplicate ? 'already placed ' : ''}${r.order_id}`;
-      if (r.outcome) out = r.outcome;
-      ol.append(el('li', r.ok === false ? 'fail' : 'ok', `${t.tool} ${args} → ${out}`));
+      const li = el('li', r.ok === false ? 'fail' : 'ok');
+      const head = el('div');
+      head.append(el('span', 'time', clock()), el('b', null, t.tool));
+      li.append(head, el('div', 'args', JSON.stringify(t.args || {})), el('div', 'res', '→ ' + JSON.stringify(r)));
+      ol.append(li);
     });
   }
 
-  function finishCall() {
-    setInCall(false);
-    const sum = S.call.summary();
-    $('summary').textContent = JSON.stringify(sum, null, 2);
-    $('transcript').append(callCard(sum, $('timer').textContent));
-    renderOrder({ cart: S.call.tools.lines(), total: S.call.tools.total() });
-    $('chips').textContent = '';
+  // ================= right: Record tab =================
+  // The call record (what goes to the order system / CRM), live during the call, final after it.
+  function record() {
+    const r = S.call.r;
+    return Object.assign({ status: S.call.ended ? 'final' : 'in progress', shop: r.Retailer_Name, distributor_id: r.Distributor_ID,
+      call_length: S.length || clock() }, S.call.summary(), {
+      transcript: S.call.transcript.map((t) => ({ who: t.who, text: t.text, en: t.who === 'agent' ? t.en : undefined })),
+    });
+  }
+  function renderRecord() {
+    if (!S.call) return;
+    $('summary').textContent = JSON.stringify(record(), null, 2);
+    $('recState').textContent = S.call.ended ? 'Final record' : 'Live, updates every turn';
   }
 
-  /* End-of-call card in the conversation: the result in one line, then every follow-up the call
-   * created (what the sales team or distributor must do next). Built from the call record. */
+  // ================= end of call =================
+  function finishCall() {
+    S.length = clock();
+    setButtons('ended');
+    const sum = S.call.summary();
+    setState('ended', `Call ended ${S.length} · ${OUTCOME[sum.outcome] || human(sum.outcome) || 'ended'}`);
+    $('transcript').append(callCard(sum, S.length));
+    $('transcript').scrollTop = $('transcript').scrollHeight;
+    renderOrder({ cart: S.call.tools.lines(), total: S.call.tools.total() });
+    renderRecord();
+    $('chips').textContent = '';
+    const checks = reviewChecks();
+    S.history.push({ at: new Date().toISOString(), rid: S.call.r.Retailer_ID, shop: S.call.r.Retailer_Name, lang: S.call.lang,
+      outcome: sum.outcome, value: sum.order ? sum.order.total_inr : 0, order_id: sum.order ? sum.order.order_id : null,
+      length: S.length, followUps: followUps(sum), checks: `${checks.filter((c) => c.ok === true).length}/${checks.filter((c) => c.ok !== null).length}` });
+    saveHistory();
+    renderReview();
+    renderList();
+  }
+
+  /* End-of-call card in the conversation: the result in one line, then every follow-up. */
   const OUTCOME = { order_placed: 'Order placed', no_order: 'No order today', callback: 'Call back later',
-    do_not_call: 'Do not call again', wrong_person: 'Wrong person', human_escalation: 'Sales officer to call', stockedUp: 'No order (stocked up)' };
+    do_not_call: 'Do not call again', wrong_person: 'Wrong person', human_escalation: 'Sales officer to call', hung_up: 'Hung up' };
   function callCard(sum, length) {
     const card = el('div', 'call-card ' + (sum.order ? 'ok' : 'none'));
     const head = el('div', 'cc-head');
-    head.append(el('b', null, OUTCOME[sum.outcome] || (sum.outcome ? sum.outcome.replace(/_/g, ' ') : 'Call ended')), el('span', 'muted', ' · call length ' + length));
+    head.append(el('b', null, OUTCOME[sum.outcome] || (sum.outcome ? human(sum.outcome) : 'Call ended')), el('span', 'muted', ' · call length ' + length));
     card.append(head);
     const rows = [];
     if (sum.order) rows.push(`${sum.order.order_id}: ${sum.order.lines.length} line${sum.order.lines.length > 1 ? 's' : ''}, ${rupees(sum.order.total_inr)} at billing price, sent to distributor ${sum.order.distributor_id}`);
     else if ((sum.cart_unconfirmed || []).length) rows.push(`Not placed: ${sum.cart_unconfirmed.length} line(s) were not confirmed, nothing sent`);
     else rows.push('Nothing ordered');
-    if (sum.callback) rows.push(`Call back: ${sum.callback.when} (${String(sum.callback.reason).replace(/_/g, ' ')})`);
-    (sum.complaints || []).forEach((c) => rows.push(`Complaint ${c.id} logged, routed to ${c.route}`));
-    (sum.backorders || []).forEach((b) => rows.push(`Short on stock: ${b.qty} × ${catalog.label(b.sku)} to follow up`));
-    if (sum.human) rows.push('Sales officer asked to call back');
-    if (sum.do_not_call) rows.push('Marked do-not-call');
-    (sum.insights || []).forEach((i) => rows.push(`Market note (${String(i.kind).replace(/_/g, ' ')}): "${String(i.text).slice(0, 80)}"`));
-    (sum.discount_requests || []).forEach(() => rows.push('Discount asked: not given, noted for the sales officer'));
     const ul = el('ul');
-    rows.forEach((r) => ul.append(el('li', null, r)));
+    rows.concat(followUps(sum)).forEach((r) => ul.append(el('li', null, r)));
     card.append(ul);
+    card.append(el('div', 'muted small', 'Review tab: rule checks and hand-over for the sales officer.'));
     return card;
   }
 
-  function setInCall(on) {
-    $('startBtn').hidden = on;
-    $('endBtn').hidden = !on;
-    $('input').disabled = !on;
-    $('sendBtn').disabled = !on;
-    $('langSelect').disabled = on;
-    $('micBtn').disabled = !on || !(GT.Voice && GT.Voice.canListen());
-    if (!on && GT.Voice) GT.Voice.stopListening();
+  // ================= right: Review tab =================
+  /* Checks a person would make when listening to the call afterwards, worked out from the tool log
+   * and the agent's turns. ok: true = passed, false = broken, null = did not apply to this call. */
+  function reviewChecks() {
+    const c = S.call, log = c.tools.log, sum = c.summary();
+    const at = (pred) => log.findIndex(pred);
+    const verified = at((t) => t.tool === 'verify_identity' && (t.args.answer === 'yes' || t.args.answer === 'proxy'));
+    const firstOrderTool = at((t) => ['set_line', 'read_back', 'confirm_order'].includes(t.tool));
+    const placed = at((t) => t.tool === 'confirm_order' && t.result.ok && !t.result.duplicate);
+    const readBack = log.slice(0, placed < 0 ? 0 : placed).some((t) => t.tool === 'read_back');
+    const history = planner.plan(c.r.Retailer_ID).lines.map((l) => l.name);
+    const said = S.turns.map((t) => t.en).join(' ');
+    // A cross-sell counts once however many turns it takes to settle.
+    const offers = S.turns.filter((t, i) => t.pending === 'crossSell' && (i === 0 || S.turns[i - 1].pending !== 'crossSell')).length;
+    const o = sum.order;
+    return [
+      sum.identity === 'wrong_person'
+        ? { name: 'Wrong person: nothing about the shop was shared', ok: !history.some((n) => said.includes(n)) }
+        : { name: 'Identity confirmed before talking about the order', ok: firstOrderTool < 0 ? (verified < 0 ? null : true) : verified >= 0 && verified < firstOrderTool },
+      { name: 'Order read back before it was placed', ok: o ? readBack : null },
+      { name: 'Every line within distributor stock', ok: o ? o.lines.every((l) => l.qty <= catalog.stockFor(c.tools.dist, l.sku).units) : null },
+      { name: 'Billing price only, no discount given', ok: o ? o.total_inr === o.lines.reduce((s, l) => s + l.qty * catalog.product(l.sku).Distributor_Billing_Price_INR, 0) : null },
+      { name: 'At most one cross-sell offered', ok: offers <= 1 },
+      { name: 'Do-not-call ends the call with no order', ok: sum.do_not_call ? !o : null },
+      { name: 'Busy / callback: no order pushed', ok: sum.outcome === 'callback' ? !o : null },
+    ];
+  }
+
+  function renderReview() {
+    const box = $('tab-review');
+    box.textContent = '';
+    if (S.call && S.call.ended) {
+      const sum = S.call.summary(), r = S.call.r;
+      box.append(el('h3', null, `This call: ${r.Retailer_Name} (${r.Retailer_ID})`));
+      const ul = el('ul', 'checks');
+      reviewChecks().forEach((c) => {
+        const li = el('li', c.ok === true ? 'ok' : c.ok === false ? 'fail' : 'na');
+        li.append(el('span', 'mark', c.ok === true ? '✓' : c.ok === false ? '✗' : '–'), c.name + (c.ok === null ? ' (did not apply)' : ''));
+        ul.append(li);
+      });
+      box.append(ul);
+
+      // Hand-over: what the sales officer / distributor should do next.
+      box.append(el('h3', null, 'Hand-over for the sales officer'));
+      const ho = el('ul', 'handover');
+      if (sum.order) ho.append(el('li', null, `Order ${sum.order.order_id}, ${rupees(sum.order.total_inr)}, to distributor ${sum.order.distributor_id} for delivery.`));
+      followUps(sum).forEach((t) => ho.append(el('li', null, t)));
+      const next = new Date(AS_OF.getTime() + r.Purchase_Frequency_Days * 864e5);
+      if (sum.order) ho.append(el('li', null, `Next order call around ${dateText(next)} (buys every ${r.Purchase_Frequency_Days} days).`));
+      if (!ho.children.length) ho.append(el('li', 'muted', 'Nothing to follow up.'));
+      box.append(ho);
+    } else box.append(el('p', 'muted small', 'Finish a call to see its rule checks and the hand-over for the sales officer.'));
+
+    // Every call made in this browser.
+    const h = S.history;
+    box.append(el('h3', null, 'Calls made in this browser'));
+    if (!h.length) { box.append(el('p', 'muted small', 'No calls yet.')); return; }
+    const orders = h.filter((x) => x.outcome === 'order_placed');
+    const k = el('div', 'kpis');
+    [[h.length, 'calls'], [orders.length, 'orders'], [Math.round(100 * orders.length / h.length) + '%', 'converted'],
+      [rupees(orders.reduce((s, x) => s + x.value, 0)), 'ordered']].forEach(([n, t]) => { const d = el('div', 'kpi'); d.append(el('b', null, String(n)), el('span', null, t)); k.append(d); });
+    box.append(k);
+    const t = table(['Shop', 'Result', '₹', 'Checks', 'Follow-ups'], [0, 0, 1, 1, 1]);
+    h.slice().reverse().forEach((x) => {
+      const tr = el('tr', 'click');
+      const shop = el('td');
+      shop.append(el('span', 'rid', x.rid), ' ' + x.shop, el('div', 'sub', `${new Date(x.at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })} · ${x.length}`));
+      tr.append(shop, el('td', null, OUTCOME[x.outcome] || human(x.outcome)), el('td', 'n', x.value ? rupees(x.value) : '-'), el('td', 'n', x.checks || '-'), el('td', 'n', String((x.followUps || []).length)));
+      tr.title = (x.followUps || []).join('\n') || 'No follow-ups';
+      tr.onclick = () => { if (!callRunning()) select(x.rid); };
+      t.body.append(tr);
+    });
+    box.append(t.t);
+    const clear = el('button', 'btn small ghost', 'Clear this list');
+    clear.onclick = () => { S.history = []; saveHistory(); renderReview(); renderList(); };
+    box.append(clear);
+  }
+
+  // ================= right: Tests tab =================
+  function runTests() {
+    $('testSum').textContent = 'Running…';
+    $('testList').textContent = '';
+    setTimeout(() => {                         // let the screen paint "Running…" first
+      const t0 = performance.now();
+      const rows = GT.Scenarios.runAll({ Conversation: GT.Conversation, catalog, planner, common: GT.common, packs }, window.MARICO_DATA.scenarios);
+      const ms = Math.round(performance.now() - t0), checks = rows.flatMap((r) => r.checks);
+      $('testSum').textContent = `${rows.filter((r) => r.ok).length} of ${rows.length} scenarios passed · ${checks.filter((c) => c.ok).length}/${checks.length} checks · ${ms} ms`;
+      const list = $('testList');
+      rows.forEach((r) => {
+        const d = el('details', 'test ' + (r.ok ? 'ok' : 'fail'));
+        const s = el('summary');
+        s.append(el('span', 'mark', r.ok ? '✓' : '✗'), el('b', null, r.id), ' ' + r.name, el('span', 'rid', r.rid));
+        d.append(s);
+        const dl = el('dl', 'facts');
+        [['Setup', r.setup], ['Expected', r.expected], ['Pass if', r.criteria]].forEach(([k, v]) => { if (v) dl.append(el('dt', null, k), el('dd', null, v)); });
+        d.append(dl);
+        const ul = el('ul', 'checks');
+        r.checks.forEach((c) => { const li = el('li', c.ok ? 'ok' : 'fail'); li.append(el('span', 'mark', c.ok ? '✓' : '✗'), c.name); ul.append(li); });
+        d.append(ul);
+        const tr = el('div', 'mini-transcript');
+        r.turns.forEach((x) => tr.append(el('div', x.who, (x.who === 'agent' ? 'Agent: ' + x.en : 'Shop: ' + x.text))));
+        d.append(tr);
+        list.append(d);
+      });
+    }, 30);
   }
 
   /* Quick replies that fit the question the agent just asked (what a real shopkeeper might say).
@@ -507,12 +729,16 @@
     }
   }
 
-  // ---------- tabs, mode, AI status ----------
+  // ---------- tabs, filters, mode, AI status ----------
   function showTab(name) {
     document.querySelectorAll('.tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === name)));
     document.querySelectorAll('.side .tab').forEach((t) => { t.hidden = t.id !== 'tab-' + name; });
   }
-
+  function setFilter(f) {
+    S.filter = f;
+    document.querySelectorAll('#filters button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.f === f)));
+    renderList();
+  }
   function setMode(m) {
     S.mode = m;
     document.querySelectorAll('#modeSeg button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.mode === m)));
@@ -527,6 +753,20 @@
     if (!S.aiOn && S.mode === 'llm') setMode('auto');
   }
 
+  // Record tab: copy to the clipboard or download as a file.
+  function copyRecord() {
+    if (!S.call) return;
+    navigator.clipboard.writeText(JSON.stringify(record(), null, 2)).then(() => { $('recState').textContent = 'Copied'; }, () => { $('recState').textContent = 'Copy blocked: select the text instead'; });
+  }
+  function downloadRecord() {
+    if (!S.call) return;
+    const a = el('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(record(), null, 2)], { type: 'application/json' }));
+    a.download = S.call.tools.callId + '.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
   // ================= start-up =================
   function init() {
     const sel = $('langSelect');
@@ -539,11 +779,16 @@
     $('search').oninput = renderList;
     $('startBtn').onclick = startCall;
     $('endBtn').onclick = hangUp;
+    $('nextBtn').onclick = nextShop;
     $('micBtn').onclick = listen;
+    $('copyRec').onclick = copyRecord;
+    $('saveRec').onclick = downloadRecord;
+    $('runTests').onclick = runTests;
     $('speakToggle').onchange = () => { if (!$('speakToggle').checked && GT.Voice) GT.Voice.stop(); };
     $('say').onsubmit = (e) => { e.preventDefault(); send($('input').value); };
     document.querySelectorAll('#modeSeg button').forEach((b) => { b.onclick = () => setMode(b.dataset.mode); });
     document.querySelectorAll('.tabs button').forEach((b) => { b.onclick = () => showTab(b.dataset.tab); });
+    document.querySelectorAll('#filters button').forEach((b) => { b.onclick = () => setFilter(b.dataset.f); });
     setMode('auto');
     renderKpis();
     const first = S.list.find((p) => !p.skip) || S.list[0];
