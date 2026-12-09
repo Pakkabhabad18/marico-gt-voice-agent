@@ -96,13 +96,13 @@ flowchart LR
     DATA --> T
   end
   subgraph Worker["Cloudflare Worker (free, holds the keys)"]
-    LLM["/llm: Sarvam-105b<br/>(Gemini backup)"]
-    TTS["/tts: Sarvam Bulbul v3<br/>(Gemini voice backup)"]
-    STT["/stt: Sarvam Saaras v3"]
+    LLM["AI: Sarvam-105b<br/>Gemini as backup"]
+    TTS["Voice: Sarvam Bulbul v3<br/>Gemini voice as backup"]
+    STT["Speech to text:<br/>Sarvam Saaras v3"]
   end
-  U -. "unclear sentence" .-> LLM
-  UI -. "voice" .-> TTS
-  UI -. "mic audio" .-> STT
+  U -.->|unclear sentence| LLM
+  UI -.->|line to speak| TTS
+  UI -.->|mic audio| STT
 ```
 
 **The one rule: the AI understands, the code decides.**
