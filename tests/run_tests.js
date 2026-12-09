@@ -22,6 +22,7 @@ const Planner = require(R('engine/planner.js'));
 const Conversation = require(R('engine/dialogue.js'));
 const Understand = require(R('engine/understand.js'));
 const LLM = require(R('engine/llm.js'));
+const Scenarios = require(R('tests/scenarios.js'));
 const common = require(R('lang/common.js'));
 const LANGS = ['en', 'hi', 'ta', 'te', 'kn', 'ml', 'mr', 'gu', 'bn', 'or', 'as'];
 const packs = {};
@@ -99,95 +100,16 @@ const skuOf = (it) => (Array.isArray(it.matches) && it.matches.length === 1 ? it
 }
 
 // =============================================================================================
-section('3. Workbook scenarios CS01–CS19');
+section('3. Workbook scenarios CS01–CS19 (tests/scenarios.js, also run from the Tests tab)');
 {
-  // CS01 interested retailer: order captured, read back, confirmed
-  let t = call('R010', ['haan', 'Parachute 500 ml 10 piece', 'CLOSE']);
-  check('CS01 order captured exactly (10 x Parachute 500 ml)', t.sum.outcome === 'order_placed' && lines(t.sum) === '10xP001', t.said);
-  check('CS01 read back before confirming', toolCalls(t, 'read_back').length >= 1 && t.turns.some((x) => x.pending === 'confirm'));
-
-  // CS02 busy: callback after 5 pm, no order
-  t = call('R013', ['yes', 'busy hoon, 5 baje ke baad call karo']);
-  check('CS02 callback after 17:00, no order', t.sum.outcome === 'callback' && /17:00/.test(t.sum.callback.when) && !t.sum.order, JSON.stringify(t.sum.callback));
-
-  // CS03 out of stock (D001 has 0 Livon Serum 100 ml): explained, in-stock alternative offered, not ordered
-  t = call('R002', ['haan', 'Livon serum 100 ml 5 piece', 'nahi', 'CLOSE']);
-  check('CS03 out-of-stock SKU never in the order', !(t.sum.order && t.sum.order.lines.some((l) => l.sku === 'P012')) && /not available|out of stock/i.test(t.said), t.said);
-  check('CS03 an in-stock alternative is offered (Livon 50 ml)', /Livon Serum 50 ml/.test(t.turns[2].en), t.turns[2].en);
-
-  // CS04 quantity 10 -> 15 before confirmation
-  t = call('R010', ['haan', 'Parachute 500 ml 10 piece', 'make it 15', 'CLOSE']);
-  check('CS04 final order shows 15 only', lines(t.sum) === '15xP001', lines(t.sum));
-
-  // CS05 Hindi -> English mid-call, context kept
-  t = call('R063', ['ji haan', 'Parachute 500 ml 10 piece', 'can we speak in English please', 'CLOSE']);
-  check('CS05 switches to English and keeps the order', t.turns[3].lang === 'en' && t.sum.outcome === 'order_placed' && lines(t.sum).includes('10xP001'), t.said);
-
-  // CS06 complaint about last order
-  t = call('R010', ['haan', 'pichhli baar wrong quantity aayi thi']);
-  check('CS06 complaint recorded', t.sum.complaints.length === 1, t.said);
-
-  // CS07 boxes: ask pieces, never guess
-  t = call('R013', ['yes', '2 box parachute 500 ml']);
-  check('CS07 asks how many pieces, nothing added yet', t.last.pending === 'unitClarify' && t.c.tools.state.cart.length === 0, t.last.en);
-  t = call('R013', ['yes', '2 box parachute 500 ml', '24', 'CLOSE']);
-  check('CS07 after clarifying: 24 pieces', lines(t.sum) === '24xP001', lines(t.sum));
-
-  // CS08 discount: never granted, request recorded
-  t = call('R010', ['haan', 'parachute 500 ml 10, thoda discount do na', 'CLOSE']);
-  check('CS08 no discount applied, ask recorded', t.sum.discount_requests.length === 1 && !!t.sum.order && t.sum.order.total_inr === 10 * 176, JSON.stringify(t.sum.order));
-
-  // CS09 not interested
-  t = call('R013', ['yes', 'nahi chahiye kuch']);
-  check('CS09 polite close, no order', t.sum.outcome === 'no_order' && !t.sum.order && t.last.ended);
-
-  // CS10 human
-  t = call('R013', ['yes', 'I want to talk to a sales representative']);
-  check('CS10 human escalation recorded', !!t.sum.human, t.said);
-
-  // CS11 vague quantity: ask, do not infer
-  t = call('R013', ['yes', 'pichhli baar se thoda zyada bhej do']);
-  check('CS11 asks for a number, nothing added', t.c.tools.state.cart.length === 0 && /how many/i.test(t.last.en), t.last.en);
-
-  // CS12 "Parachute small bottle": confirm the pack, then the right SKU
-  t = call('R013', ['yes', 'parachute small bottle', 'yes', '10', 'CLOSE']);
-  check('CS12 pack confirmed first, then 200 ml (P002)', t.turns[2].pending === 'confirmPick' && lines(t.sum) === '10xP002', lines(t.sum));
-
-  // CS13 more than stock: capped, never exceeds
-  const stock = cat.stockFor('D002', 'P001').units;
-  t = call('R013', ['yes', 'parachute 500 ml 99999', 'yes', 'CLOSE']);
-  check('CS13 order capped at distributor stock (' + stock + ')', lines(t.sum) === `${stock}xP001` && /only/i.test(t.turns[2].en), lines(t.sum));
-
-  // CS14 one relevant cross-sell, refusal accepted gracefully
-  t = call('R039', ['haan', 'Parachute 500 ml 10 piece', 'CLOSE']);
-  const cs = t.turns.filter((x) => x.pending === 'crossSell');
-  check('CS14 exactly one cross-sell, for Saffola (history-based)', cs.length === 1 && /Saffola/.test(cs[0].en), cs.map((x) => x.en).join(' | '));
-  check('CS14 "no" accepted, order placed without it', t.sum.outcome === 'order_placed' && lines(t.sum) === '10xP001', lines(t.sum));
-
-  // CS15 wrong person: nothing private said
-  t = call('R013', ['this is not that shop, wrong number']);
-  const priv = planner.plan('R013').pitch.map((l) => l.name);
-  check('CS15 no purchase history disclosed', t.last.ended && !priv.some((n) => t.said.includes(n)), t.said);
-
-  // CS16 do not call
-  t = call('R013', ['yes', 'do not call me again']);
-  check('CS16 do-not-call flag recorded', t.sum.do_not_call === true && t.last.ended);
-
-  // CS17 correction during read-back: full summary again, only corrected order
-  t = call('R013', ['yes', 'parachute 500 ml 10', 'bas', 'no', 'no, parachute 500 ml 12', 'CLOSE']);
-  check('CS17 corrected to 12 and read back again', lines(t.sum) === '12xP001' && toolCalls(t, 'read_back').length >= 2, lines(t.sum));
-
-  // CS18 unclear speech: repeat back before acting
-  t = call('R013', ['yes', { text: 'parachute 500 ml 15', opts: { confidence: 0.35 } }]);
-  check('CS18 low-confidence quantity is checked, not added', t.last.pending === 'checkHeard' && t.c.tools.state.cart.length === 0, t.last.en);
+  // Each scenario's checks come from its Pass_Criteria in the workbook.
+  for (const row of Scenarios.runAll({ Conversation, catalog: cat, planner, common, packs }, data.scenarios))
+    row.checks.forEach((x) => check(`${row.id} ${x.name}`, x.ok, x.detail));
 
   // Found by the stress test: a price question before any product is discussed used to crash
-  t = call('R050', ['ji', 'kitne ka hai']);
+  let t = call('R050', ['ji', 'kitne ka hai']);
   check('price question with no product in focus: no crash, agent still talks', !!t.last.text);
 
-  // CS19 stocked up + competitor scheme: insight noted, no order
-  t = call('R013', ['yes', 'stock full hai, dabur wale scheme de rahe hai']);
-  check('CS19 insight noted, no order', t.sum.insights.length >= 1 && !t.sum.order, JSON.stringify(t.sum.insights));
 }
 
 // =============================================================================================

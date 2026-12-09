@@ -43,6 +43,8 @@ jobs:
           cp index.html style.css app.js config.js _site/
           cp -r engine lang voice _site/
           cp data/data.js _site/data/
+          # The workbook scenarios, so the Tests tab can run them in the browser.
+          mkdir -p _site/tests && cp tests/scenarios.js _site/tests/
           # Cache-busting: every deploy gets its own ?v= so browsers load the new files.
           sed -i -E "s/\?v=[0-9]+/?v=${GITHUB_SHA::7}/g" _site/index.html
       - uses: actions/configure-pages@v5
