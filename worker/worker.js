@@ -9,14 +9,25 @@
  *   GET  /health  -> {llm, tts, stt}: which services have a key (true/false, never the key)
  *   POST /llm     {system, user}  -> {content, provider, ms}
  *                 Sarvam sarvam-105b with thinking off (fast, all 10 languages); Gemini if Sarvam fails
- *   POST /tts     {text, lang}    -> {audio (base64 mp3), mime}     Sarvam Bulbul voice
+ *   POST /tts     {text, lang}    -> {audio (base64 mp3), mime, provider}   Sarvam Bulbul voice
+ *   POST /tts-stream {text, lang} -> Gemini voice as a stream of audio pieces (server-sent events);
+ *                 the page uses it when Sarvam cannot speak (credit used up, failing, over the cap)
  *   POST /stt?lang=hi-IN  (raw audio in the body) -> {text, lang}  Sarvam Saaras speech-to-text
+ *
+ * Never stuck on one paid service:
+ *   - Sarvam answering "no credit / too many requests" (402, 403, 429) is skipped for 10 minutes, and
+ *     /health says so, so the page goes straight to the next voice instead of waiting each time.
+ *   - TTS_DAILY_CHARS (default 150000) caps the Sarvam characters a day, so a demo or a stranger
+ *     cannot use up the credit. Counted per Worker instance (plus a KV store named USAGE if bound).
+ *   - Each Sarvam voice line is cached by its text and language (Cloudflare cache, 7 days): a line
+ *     said again costs nothing.
  *
  * Secrets / settings (Cloudflare dashboard -> the Worker -> Settings -> Variables and Secrets):
  *   SARVAM_API_KEY   (secret)   needed for /llm, /tts, /stt
  *   GEMINI_API_KEY   (secret)   optional backup for /llm
  *   ALLOWED_ORIGINS  (text)     who may call us, e.g. "https://<user>.github.io,http://localhost:8765"
- *   GEMINI_MODEL, TTS_SPEAKER   (text, optional) to change the model / voice without editing code
+ *   GEMINI_MODEL, GEMINI_TTS_MODEL, GEMINI_VOICE, TTS_SPEAKER, TTS_DAILY_CHARS
+ *                    (text, optional) to change the models / voices / cap without editing code
  *
  * Protection: only allowed websites can call it, request sizes are capped, every outside call has a
  * time limit, and errors never echo the key or the provider's raw message.
@@ -39,12 +50,16 @@ export default {
 
     if (req.method === 'OPTIONS') return new Response(null, { status: okOrigin ? 204 : 403, headers: cors });
     const path = new URL(req.url).pathname;
-    if (path === '/health') return json({ ok: true, llm: !!(env.SARVAM_API_KEY || env.GEMINI_API_KEY), tts: !!env.SARVAM_API_KEY, stt: !!env.SARVAM_API_KEY });
+    if (path === '/health') {
+      const sarvamTts = !!env.SARVAM_API_KEY && !blocked('tts') && (await charsLeft(env)) > 0;
+      return json({ ok: true, llm: !!(env.SARVAM_API_KEY || env.GEMINI_API_KEY), tts: sarvamTts, tts2: !!env.GEMINI_API_KEY, stt: !!env.SARVAM_API_KEY });
+    }
     if (!okOrigin) return json({ error: 'origin not allowed' }, 403);   // stops other websites spending our credit
 
     try {
       if (path === '/llm' && req.method === 'POST') return json(await llm(await req.json(), env));
       if (path === '/tts' && req.method === 'POST') return json(await tts(await req.json(), env));
+      if (path === '/tts-stream' && req.method === 'POST') return await ttsStream(await req.json(), env, cors);
       if (path === '/stt' && req.method === 'POST') return json(await stt(req, env));
       return json({ error: 'not found' }, 404);
     } catch (e) {
@@ -62,6 +77,28 @@ async function withLimit(url, opts, ms) {
   try { return await fetch(url, { ...opts, signal: ctrl.signal }); } finally { clearTimeout(t); }
 }
 
+// ---------- staying away from a paid service that has run out ----------
+// Sarvam says 402 / 403 / 429 when the credit is used up or we call too often: skip it for 10 minutes.
+const blockedUntil = { tts: 0, llm: 0 };
+const blocked = (what) => Date.now() < blockedUntil[what];
+function noteFailure(what, status) { if (status === 402 || status === 403 || status === 429) blockedUntil[what] = Date.now() + 10 * 60 * 1000; }
+
+// Daily cap on Sarvam voice characters (TTS_DAILY_CHARS). In memory per Worker instance, and in the
+// KV store USAGE when one is bound (then the count is shared by all instances).
+const usage = { day: '', chars: 0 };
+const today = () => new Date().toISOString().slice(0, 10);
+async function charsLeft(env) {
+  const cap = Number(env.TTS_DAILY_CHARS) || 150000;
+  if (usage.day !== today()) { usage.day = today(); usage.chars = 0; }
+  let used = usage.chars;
+  if (env.USAGE) used = Math.max(used, Number(await env.USAGE.get('tts:' + today())) || 0);
+  return cap - used;
+}
+async function countChars(env, n) {
+  usage.chars += n;
+  if (env.USAGE) await env.USAGE.put('tts:' + today(), String(usage.chars), { expirationTtl: 2 * 86400 });
+}
+
 // ---------- /llm : Sarvam first, Gemini as backup ----------
 async function llm(body, env) {
   const system = String(body.system || ''), user = String(body.user || '');
@@ -71,7 +108,7 @@ async function llm(body, env) {
   const messages = [{ role: 'system', content: system }, { role: 'user', content: user }];
   const t0 = Date.now();
 
-  if (env.SARVAM_API_KEY) {
+  if (env.SARVAM_API_KEY && !blocked('llm')) {
     try {
       const r = await withLimit(SARVAM + '/v1/chat/completions', {
         method: 'POST',
@@ -83,14 +120,14 @@ async function llm(body, env) {
         const j = await r.json();
         const content = j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
         if (content) return { content, provider: 'sarvam', ms: Date.now() - t0 };
-      }
+      } else noteFailure('llm', r.status);
     } catch (e) { /* timed out or failed: try Gemini */ }
   }
   if (env.GEMINI_API_KEY) {
     const r = await withLimit(GEMINI, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: 'Bearer ' + env.GEMINI_API_KEY },
-      body: JSON.stringify({ model: env.GEMINI_MODEL || 'gemini-3.1-flash-lite', messages, temperature }),
+      body: JSON.stringify({ model: env.GEMINI_MODEL || 'gemini-flash-lite-latest', messages, temperature }),
     }, 9000);
     if (r.ok) {
       const j = await r.json();
@@ -108,14 +145,52 @@ async function tts(body, env) {
   const lang = toSarvamLang(String(body.lang || ''));
   if (!text) throw fail('bad request', 400);
   if (!TTS_LANGS[lang]) throw fail('language not supported', 422);   // e.g. Assamese: the page uses its own fallback
+  const speaker = env.TTS_SPEAKER || 'priya';
+
+  // Said before? Then it is in the cache and costs nothing.
+  const cache = typeof caches !== 'undefined' ? caches.default : null;
+  const key = new Request('https://tts.cache/' + (await sha(speaker + '|' + lang + '|' + text)));
+  if (cache) { const hit = await cache.match(key); if (hit) return Object.assign(await hit.json(), { cached: true }); }
+
+  if (blocked('tts')) throw fail('voice credit unavailable', 503);
+  if ((await charsLeft(env)) < text.length) throw fail('daily voice limit reached', 503);
   const r = await withLimit(SARVAM + '/text-to-speech', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'api-subscription-key': env.SARVAM_API_KEY },
-    body: JSON.stringify({ text, language_code: lang, model: 'bulbul:v3', speaker: env.TTS_SPEAKER || 'priya', output_audio_codec: 'mp3', speech_sample_rate: 22050 }),
+    body: JSON.stringify({ text, language_code: lang, model: 'bulbul:v3', speaker, output_audio_codec: 'mp3', speech_sample_rate: 22050 }),
   }, 8000);
-  if (!r.ok) throw fail('voice failed', 502);
+  if (!r.ok) { noteFailure('tts', r.status); throw fail('voice failed', 502); }
   const j = await r.json();
-  return { audio: (j.audios || []).join(''), mime: 'audio/mpeg' };
+  await countChars(env, text.length);
+  const out = { audio: (j.audios || []).join(''), mime: 'audio/mpeg', provider: 'sarvam' };
+  if (cache && out.audio) await cache.put(key, new Response(JSON.stringify(out), { headers: { 'cache-control': 'max-age=604800' } }));
+  return out;
+}
+
+// ---------- /tts-stream : Gemini voice, streamed ----------
+// The page's second voice. Google sends the speech in small pieces (raw 16-bit audio, 24 kHz) as
+// server-sent events; we pass the stream straight through so the page can start playing after
+// about a second instead of waiting for the whole line.
+async function ttsStream(body, env, cors) {
+  if (!env.GEMINI_API_KEY) throw fail('no voice key', 503);
+  const text = String(body.text || '').slice(0, 1000);
+  if (!text) throw fail('bad request', 400);
+  const model = env.GEMINI_TTS_MODEL || 'gemini-3.1-flash-tts-preview';
+  const r = await withLimit(`https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text }] }],
+      generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: env.GEMINI_VOICE || 'Kore' } } } },
+    }),
+  }, 8000);
+  if (!r.ok || !r.body) throw fail('voice failed', 502);
+  return new Response(r.body, { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store', ...cors } });
+}
+
+async function sha(text) {
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 // ---------- /stt : Sarvam Saaras ----------

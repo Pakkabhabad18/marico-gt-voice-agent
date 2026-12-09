@@ -14,7 +14,20 @@ with it you also get LLM mode, Sarvam voices for every language, and Sarvam spee
    `{"ok":true,"llm":true,"tts":true,"stt":true}` (true/false only; keys are never shown).
 6. Put that address in `config.js` → `worker: 'https://gt-voice-agent.<your-subdomain>.workers.dev'`.
 
-Optional text variables: `GEMINI_MODEL` (default `gemini-3.1-flash-lite`), `TTS_SPEAKER` (default `priya`).
+Optional text variables: `GEMINI_MODEL` (default `gemini-flash-lite-latest`), `GEMINI_TTS_MODEL`
+(default `gemini-3.1-flash-tts-preview`), `GEMINI_VOICE` (default `Kore`), `TTS_SPEAKER` (default `priya`),
+`TTS_DAILY_CHARS` (default `150000`: Sarvam voice characters a day). Optional KV binding `USAGE`
+makes the daily count exact across Worker instances.
+
+## When the Sarvam credit runs out
+Nothing breaks. The voice steps down by itself: Sarvam → Gemini voice (`/tts-stream`, same Worker,
+uses the Gemini key) → the browser's own voice → the English meaning. Sarvam answering "no credit"
+(402/403/429) is skipped for 10 minutes; the daily cap and the cache (a line said before costs nothing)
+make the credit last. The AI does the same: Sarvam → Gemini → the rules, which can run a whole call alone.
+
+## Running it on your own computer
+`node scripts/dev_server.mjs` serves the page on http://localhost:8765 together with this Worker,
+reading the keys from a local `.env` file outside the repository (see the top of that script).
 
 Cost control: only sites in `ALLOWED_ORIGINS` can use it, inputs are size-capped, and Sarvam
 stops at the credit you top up (no surprise bills). Rotate the keys after the challenge.
