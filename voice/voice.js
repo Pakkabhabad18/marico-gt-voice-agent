@@ -6,8 +6,14 @@
  *   GT.Voice.stop()                -> stop talking (the shopkeeper starts speaking = barge-in)
  *   GT.Voice.canListen()           -> is there any way to hear the user in this browser?
  *
- * Speaking, in order of preference:
- *   1. Sarvam's Indian voice through our Worker, when the Worker is set up (sounds human)
+ * Speaking, in order of preference (each step is tried only if the one before cannot speak, so the
+ * agent never goes quiet when a paid service runs out of credit):
+ *   1. Sarvam's Indian voice through our Worker (sounds human). The first sentence is fetched on its
+ *      own so speech starts sooner; every line is kept in memory, so a repeated line is not paid twice.
+ *      Two failures in a row, or the Worker saying "no credit / daily limit", switch Sarvam off for
+ *      10 minutes.
+ *  1b. Gemini's voice through the same Worker, streamed: it starts after about a second. Used when
+ *      Sarvam is off; switched off the same way if it fails.
  *   2. the browser's own voice for that language (free, instant), a FEMALE voice when there is one
  *      (the agent speaks as a woman: "bol rahi hoon"), slightly slower than normal. Chrome's own
  *      Google voice (e.g. "Google हिन्दी") is preferred: it reads Indian scripts reliably.
@@ -163,37 +169,134 @@
     }
   }
 
-  // Sarvam voice through the Worker: POST /tts {text, lang} -> {audio: base64, mime}. 8 s limit.
-  async function sayWithWorker(text, locale) {
-    if (!worker()) return false;
-    try {
-      const ctrl = new AbortController();
-      const t = setTimeout(() => ctrl.abort(), 8000);
-      const r = await fetch(worker() + '/tts', {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ text, lang: locale }), signal: ctrl.signal,
-      });
-      clearTimeout(t);
-      if (!r.ok) return false;
-      const { audio: b64, mime } = await r.json();
-      if (!b64) return false;
-      audio = new Audio(`data:${mime || 'audio/mpeg'};base64,` + b64);
-      await new Promise((res) => { audio.onended = audio.onerror = res; audio.play().catch(res); });
-      return true;
-    } catch (e) {
-      return false;
+  // ---------- the Worker's voices (Sarvam, then Gemini) ----------
+  // What the Worker can do, asked once from /health (4 s limit): {tts: Sarvam voice, tts2: Gemini voice}.
+  let health = null;
+  function workerHealth() {
+    if (!worker()) return Promise.resolve({});
+    if (!health) {
+      health = Promise.race([fetch(worker() + '/health').then((r) => r.json()), timeout(4000, {})]).catch(() => ({}));
     }
+    return health;
+  }
+  // A voice that keeps failing (or has no credit left) is switched off for 10 minutes.
+  const down = { sarvam: 0, gemini: 0 }, fails = { sarvam: 0, gemini: 0 };
+  const isUp = (v) => Date.now() > down[v];
+  function failed(v, final) {
+    fails[v]++;
+    if (final || fails[v] >= 2) { down[v] = Date.now() + 10 * 60 * 1000; fails[v] = 0; }
+  }
+  const sarvamOn = async () => !!(await workerHealth()).tts && isUp('sarvam');
+  const geminiOn = async () => !!(await workerHealth()).tts2 && isUp('gemini');
+
+  // Sarvam: POST /tts {text, lang} -> {audio: base64 mp3}. Kept in memory by line, so a repeated
+  // line ("anything else?") is played again without asking (or paying) for it.
+  const clips = new Map();
+  async function sarvamClip(text, locale) {
+    const key = locale + '|' + text;
+    if (clips.has(key)) return clips.get(key);
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 8000);
+    try {
+      const r = await fetch(worker() + '/tts', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, lang: locale }), signal: ctrl.signal });
+      if (!r.ok) {
+        const j = await r.json().catch(() => ({}));
+        // 422 = language Sarvam has no voice for (Assamese): not a failure of the service.
+        if (r.status !== 422) failed('sarvam', /credit|limit/.test(j.error || ''));
+        return null;
+      }
+      const j = await r.json();
+      if (!j.audio) { failed('sarvam'); return null; }
+      fails.sarvam = 0;
+      const url = `data:${j.mime || 'audio/mpeg'};base64,` + j.audio;
+      if (clips.size > 300) clips.delete(clips.keys().next().value);
+      clips.set(key, url);
+      return url;
+    } catch (e) { failed('sarvam'); return null; } finally { clearTimeout(t); }
+  }
+  function play(url, alive) {
+    if (!alive()) return Promise.resolve();
+    audio = new Audio(url);
+    return new Promise((res) => { audio.onended = audio.onerror = res; audio.play().catch(res); });
+  }
+  // The first sentence on its own (fetched first, so speaking starts sooner), then the rest.
+  function firstAndRest(text) {
+    const m = text.match(/^(.{20,}?[.?!।॥])\s+(\S[\s\S]*)$/);
+    return m ? [m[1], m[2]] : [text];
+  }
+  async function sayWithSarvam(text, locale, alive) {
+    const parts = firstAndRest(text);
+    const clipsP = parts.map((p) => sarvamClip(p, locale));        // both requested at once
+    for (let i = 0; i < parts.length; i++) {
+      const url = await clipsP[i];
+      if (!url) return i === 0 ? false : 'partial:' + parts.slice(i).join(' ');
+      await play(url, alive);
+      if (!alive()) return true;
+    }
+    return true;
   }
 
-  // Is Sarvam's voice available? Asked once from the Worker's /health (4 s limit).
-  let sarvamReady = null;
-  function sarvamOn() {
-    if (!worker()) return Promise.resolve(false);
-    if (!sarvamReady) {
-      sarvamReady = Promise.race([fetch(worker() + '/health').then((r) => r.json()).then((j) => !!j.tts), timeout(4000, false)])
-        .catch(() => false);
-    }
-    return sarvamReady;
+  // Gemini: POST /tts-stream -> server-sent events, each carrying a piece of raw 16-bit audio.
+  // Each piece is scheduled right after the previous one, so the line plays while it arrives.
+  let ctx = null, geminiStop = null;
+  function audioCtx() {
+    const AC = root.AudioContext || root.webkitAudioContext;
+    if (!AC) return null;
+    if (!ctx) ctx = new AC();
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    return ctx;
+  }
+  async function sayWithGemini(text, alive) {
+    const ac = audioCtx();
+    if (!ac) return false;
+    const ctrl = new AbortController();
+    const sources = [];
+    geminiStop = () => { ctrl.abort(); sources.forEach((x) => { try { x.stop(); } catch (e) { /* already ended */ } }); };
+    const first = setTimeout(() => ctrl.abort(), 6000);              // no sound within 6 s: give up
+    let at = 0, got = false;
+    try {
+      const r = await fetch(worker() + '/tts-stream', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }), signal: ctrl.signal });
+      if (!r.ok || !r.body) { failed('gemini'); return false; }
+      const reader = r.body.getReader(), dec = new TextDecoder();
+      let buf = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done || !alive()) break;
+        buf += dec.decode(value, { stream: true });
+        const lines = buf.split('\n');
+        buf = lines.pop();                                          // keep a half-received line
+        for (const line of lines) {
+          if (!line.startsWith('data:')) continue;
+          let j;
+          try { j = JSON.parse(line.slice(5)); } catch (e) { continue; }
+          const parts = (j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
+          for (const p of parts) {
+            if (!p.inlineData || !p.inlineData.data) continue;
+            const rate = Number((/rate=(\d+)/.exec(p.inlineData.mimeType || '') || [])[1]) || 24000;
+            const bytes = Uint8Array.from(atob(p.inlineData.data), (c) => c.charCodeAt(0));
+            const pcm = new Int16Array(bytes.buffer, 0, bytes.length >> 1);
+            const buffer = ac.createBuffer(1, pcm.length, rate);
+            const ch = buffer.getChannelData(0);
+            for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 32768;
+            const src = ac.createBufferSource();
+            src.buffer = buffer;
+            src.connect(ac.destination);
+            if (!got) { clearTimeout(first); at = ac.currentTime + 0.05; got = true; }
+            src.start(at);
+            at += buffer.duration;
+            sources.push(src);
+          }
+        }
+      }
+      if (!got) { failed('gemini'); return false; }
+      fails.gemini = 0;
+      // Resolve when the last piece has been heard (or the line was stopped).
+      while (alive() && ac.currentTime < at) await timeout(100);
+      return true;
+    } catch (e) {
+      if (!got && alive()) failed('gemini');
+      return got;
+    } finally { clearTimeout(first); geminiStop = null; }
   }
 
   let speakId = 0;   // a newer speak() call cancels an older one still running
@@ -203,11 +306,17 @@
     const id = ++speakId;
     if (!text) return { spoken: false };
 
-    // 1. Sarvam (human-sounding Indian voice) when the Worker has it; Sarvam reads punctuation
-    //    as pauses, so it gets the line as it is.
-    if ((await sarvamOn()) && id === speakId && (await sayWithWorker(text, locale))) return { spoken: true, by: 'sarvam' };
-    if (id !== speakId) return { spoken: false };
     const alive = () => id === speakId;     // false once stopped or replaced by a newer line
+    // 1. Sarvam (human-sounding Indian voice); it reads punctuation as pauses, so it gets the line as it is.
+    //    If it stops part-way (credit ran out mid-line), the rest goes to the next voice.
+    if ((await sarvamOn()) && alive()) {
+      const r = await sayWithSarvam(text, locale, alive);
+      if (r === true) return { spoken: true, by: 'sarvam' };
+      if (typeof r === 'string') text = r.slice(8);
+    }
+    // 1b. Gemini's voice, streamed (Assamese is left to the browser: Gemini does not list it).
+    if (alive() && locale !== 'as-IN' && (await geminiOn()) && alive() && (await sayWithGemini(text, alive))) return { spoken: true, by: 'gemini' };
+    if (!alive()) return { spoken: false };
     if (!synth) return { spoken: false, reason: 'no speech in this browser' };
     // 2. The browser's own voice for the language.
     let r = await speakLines(text, locale, alive);
@@ -229,16 +338,21 @@
     speakId++;
     if (synth) synth.cancel();
     if (audio) { audio.pause(); audio = null; }
+    if (geminiStop) geminiStop();
   }
+
+  // Call from a click (the Call button): browsers only allow sound that a click started.
+  function unlock() { audioCtx(); }
 
   // Which way this page will speak a language: shown on screen so testers know what to expect.
   /* Which voice will speak this language here, for the line under the call header.
-   * { kind, name, lang }:  sarvam | native (a voice of the language itself)
+   * { kind, name, lang }:  sarvam | gemini | native (a browser voice of the language itself)
    *   latin    that voice could not read the script, so the line is spoken in Latin letters
    *   fallback a voice of a language with the same script (Marathi -> Hindi, Assamese -> Bengali)
    *   none     no voice: the English meaning is spoken */
   async function voiceFor(locale) {
     if (await sarvamOn()) return { kind: 'sarvam', name: 'Sarvam' };
+    if (locale !== 'as-IN' && (await geminiOn())) return { kind: 'gemini', name: 'Gemini' };
     const v = await browserVoice(locale);
     if (v) return { kind: 'native', name: v.name };
     const lv = latinVoice[locale.slice(0, 2)];
@@ -328,5 +442,5 @@
   // whatever voice the page picks. The page then tells the tester to open it in Chrome or Edge.
   const fixedVoice = () => typeof navigator !== 'undefined' && /\bClaude\/\d/.test(navigator.userAgent || '');
 
-  GT.Voice = { speak, stop, listen, stopListening, canListen, voiceFor, fixedVoice };
+  GT.Voice = { speak, stop, unlock, listen, stopListening, canListen, voiceFor, fixedVoice };
 })(typeof self !== 'undefined' ? self : this);

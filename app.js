@@ -15,6 +15,10 @@
  *                        sales officer, and every call made in this browser
  *           Tests        the 19 workbook scenarios, run in the browser
  *
+ * Hands-free (top right, on by default): like a phone call. When the agent finishes a line, the mic
+ * opens by itself; the shopkeeper just talks. Pressing 🎤 while the agent talks cuts it off (barge-in).
+ * Typing or tapping a quick reply always works too.
+ *
  * Who understands the shopkeeper (top right):
  *   Rules  word lists only. Always works, no internet or keys.
  *   AI     the AI (through our Cloudflare Worker) reads every sentence.
@@ -51,6 +55,9 @@
     started: 0, length: '',    // call start time and final length
     aiOn: false,               // AI reachable
     history: loadHistory(),    // [{at, rid, shop, outcome, value, ...}]
+    turnId: 0,                 // bumps on every agent line (hands-free listens only after the latest)
+    voiceBy: null,             // which voice spoke last: sarvam / gemini / browser...
+    listening: false,
   };
 
   // Small helper: element with a class and text (text is never parsed as HTML).
@@ -260,6 +267,7 @@
 
   function startCall() {
     if (!S.selected || callRunning()) return;
+    if (GT.Voice) GT.Voice.unlock();          // sound must be started from a click
     S.call = new GT.Conversation({ catalog, planner, retailerId: S.selected, packs, common: GT.common, lang: $('langSelect').value });
     S.turns = [];
     S.toolTimes = [];
@@ -429,22 +437,36 @@
     renderRecord();
     renderChips(turn);
     if (turn.lang !== S.lastLang) { S.lastLang = turn.lang; showVoice(pack); }
-    if ($('speakToggle').checked && GT.Voice) GT.Voice.speak(turn.text, pack.locale, { en: turn.en }).catch(() => {});
+    const id = ++S.turnId;
+    const said = $('speakToggle').checked && GT.Voice ? GT.Voice.speak(turn.text, pack.locale, { en: turn.en }).catch(() => null) : Promise.resolve(null);
+    said.then((r) => {
+      // The voice stepped down (e.g. Sarvam out of credit -> Gemini -> browser): say so on screen.
+      if (r && r.by && r.by !== S.voiceBy) { S.voiceBy = r.by; showVoice(pack, r.by); }
+      if (id === S.turnId) autoListen(0);
+    });
+  }
+
+  /* Hands-free: open the mic once the agent has finished its line. Silence is retried twice
+   * (about 35 s in all), then the mic waits for a press, so it does not listen forever. */
+  function autoListen(silences) {
+    if (!$('handsFree').checked || !callRunning() || S.busy || S.listening || !GT.Voice || !GT.Voice.canListen()) return;
+    listen({ auto: true, silences });
   }
 
   /* The line under the header says which voice speaks this language here, and says plainly when
    * it is not a voice of the language itself (e.g. a Hindi voice reading a Marathi line). */
-  async function showVoice(pack) {
+  async function showVoice(pack, spokeBy) {
     const line = $('langNow');
     line.textContent = `🔊 Speaking ${pack.name}`;
     line.className = 'voice-line';
     if (!GT.Voice) return;
-    const v = await GT.Voice.voiceFor(pack.locale);
+    const v = spokeBy === 'sarvam' || spokeBy === 'gemini' ? { kind: spokeBy } : await GT.Voice.voiceFor(pack.locale);
     const names = { hi: 'Hindi', bn: 'Bengali' };
     const edge = 'Microsoft Edge has natural voices for most Indian languages.';
     let text, warn = false;
-    if (GT.Voice.fixedVoice() && v.kind !== 'sarvam') { text = `This built-in browser only has the computer's default voice. For the real voice, open this page in Chrome or Edge.`; warn = true; }
-    else if (v.kind === 'sarvam') text = `Sarvam ${pack.name} voice`;
+    if (GT.Voice.fixedVoice() && v.kind !== 'sarvam' && v.kind !== 'gemini') { text = `This built-in browser only has the computer's default voice. For the real voice, open this page in Chrome or Edge.`; warn = true; }
+    else if (v.kind === 'sarvam') text = `Sarvam ${pack.name} voice (natural Indian voice)`;
+    else if (v.kind === 'gemini') text = `Gemini voice (natural; used while the Sarvam voice is unavailable)`;
     else if (v.kind === 'native') text = `${pack.name} voice: ${v.name}`;
     else if (v.kind === 'latin') { text = `${v.name} cannot read ${pack.native || pack.name} letters here, so it reads the line in Latin letters. ${edge}`; warn = true; }
     else if (v.kind === 'fallback') { text = `${v.name}: a ${names[v.lang] || v.lang} voice reading the ${pack.name} line (same script). This browser has no ${pack.name} voice. ${edge}`; warn = true; }
@@ -704,28 +726,42 @@
 
   // ---------- microphone (only if voice/voice.js is loaded and the browser can listen) ----------
   // First press: listen (the agent stops talking). Second press: stop and use what was heard.
-  async function listen() {
+  // Pressed while listening: stop and use what was heard. Pressed while the agent talks: it stops (barge-in).
+  async function listen(opts) {
     if (!callRunning() || !GT.Voice) return;
-    const btn = $('micBtn');
-    if (S.listening) { GT.Voice.stopListening(); return; }
+    const auto = opts && opts.auto, btn = $('micBtn');
+    if (S.listening) { if (!auto) GT.Voice.stopListening(); return; }
     S.listening = true;
     btn.classList.add('on');
+    $('input').placeholder = 'Listening… speak now, or type';
+    let silent = false;
     try {
       const heard = await GT.Voice.listen((packs[S.call.lang] || packs.en).locale);
       // The confidence goes to the engine: if the mic was unsure, the agent repeats back what it heard.
-      if (heard && heard.text) await send(heard.text, heard.confidence);
+      S.listening = false;
+      btn.classList.remove('on');
+      if (heard && heard.text && !S.busy) await send(heard.text, heard.confidence);
     } catch (e) {
+      silent = e === 'no-speech' || e === 'timeout';
       const why = {
         'not-allowed': 'The microphone is blocked — allow it in the address bar, or type instead.',
-        'no-speech': 'Did not hear anything — press the mic and speak, or type.',
-        timeout: 'Did not hear anything — press the mic and speak, or type.',
+        'no-speech': auto ? null : 'Did not hear anything — press the mic and speak, or type.',
+        timeout: auto ? null : 'Did not hear anything — press the mic and speak, or type.',
         aborted: null,
       };
       const msg = e in why ? why[e] : 'Could not use the microphone here — please type or tap a quick reply.';
       if (msg) addNote(msg);
+      if (e === 'not-allowed') $('handsFree').checked = false;
     } finally {
       S.listening = false;
       btn.classList.remove('on');
+      if (callRunning()) $('input').placeholder = 'Reply as the shopkeeper…';
+    }
+    // Hands-free: nobody spoke, listen again (twice), then wait for a press.
+    if (auto && silent && callRunning()) {
+      const n = ((opts && opts.silences) || 0) + 1;
+      if (n <= 2) autoListen(n);
+      else addNote('Mic paused (no reply heard). Press 🎤 to talk, or type.');
     }
   }
 
@@ -780,7 +816,7 @@
     $('startBtn').onclick = startCall;
     $('endBtn').onclick = hangUp;
     $('nextBtn').onclick = nextShop;
-    $('micBtn').onclick = listen;
+    $('micBtn').onclick = () => listen();
     $('copyRec').onclick = copyRecord;
     $('saveRec').onclick = downloadRecord;
     $('runTests').onclick = runTests;
