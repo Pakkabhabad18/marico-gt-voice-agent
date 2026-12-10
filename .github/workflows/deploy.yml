@@ -31,8 +31,28 @@ jobs:
       - name: Parallel calls (97 calls at once must not affect each other)
         run: node tests/parallel_test.js
 
+  # The order system: a local copy of the Worker and its database, started here (never the live one).
+  order-system:
+    runs-on: ubuntu-latest
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Order system (wrong orders refused, no stock sold twice)
+        run: |
+          W="npx --yes wrangler@4.172.1"
+          C="--config tests/wrangler.order_test.toml"
+          $W d1 execute gt-orders-test --local $C --file worker/schema.sql -y
+          $W d1 execute gt-orders-test --local $C --file worker/seed.sql -y
+          $W dev --local $C --port 8787 --var ALLOWED_ORIGINS:http://localhost:8000 > wrangler.log 2>&1 &
+          for i in $(seq 1 90); do curl -s localhost:8787/health > /dev/null && break; sleep 1; done
+          node tests/order_system_test.js http://localhost:8787 http://localhost:8000 || { cat wrangler.log; exit 1; }
+
   deploy:
-    needs: test
+    needs: [test, order-system]
     runs-on: ubuntu-latest
     environment:
       name: github-pages

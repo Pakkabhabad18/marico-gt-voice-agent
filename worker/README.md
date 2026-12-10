@@ -25,9 +25,8 @@ then bind it to the Worker as `ORDERS` (**Settings → Bindings → D1 database*
 block in `wrangler.toml`). `/health` then shows `"orders":true`. `ORDERS_DAILY_CAP` (default `2000`)
 limits new orders a day, so the public demo cannot be used to fill the table.
 
-To test the order system, run the same two files with `--local` instead of `--remote`, start
-`wrangler dev --local --var ALLOWED_ORIGINS:http://localhost:8000`, then
-`node tests/order_system_test.js http://localhost:8787 http://localhost:8000`. Load `seed.sql` again
+To test the order system on a local copy (CI does this on every push), see section 6 of the main
+README: it uses `tests/wrangler.order_test.toml`, so it needs no account. Load `seed.sql` again
 before each run: it resets the stock the test takes.
 
 Optional text variables: `GEMINI_MODEL` (default `gemini-flash-lite-latest`), `GEMINI_TTS_MODEL`

@@ -94,7 +94,7 @@ flowchart LR
     D --> T["Tools<br/>stock, price, read-back,<br/>confirm: rules in code"]
     T --> R["Order record<br/>(JSON)"]
     PL["Planner<br/>who to call, what, how much"] --> D
-    DATA["Workbook data<br/>7 sheets"] --> PL
+    DATA["Workbook data<br/>6 data sheets"] --> PL
     DATA --> T
   end
   subgraph Worker["Cloudflare Worker (free, holds the keys)"]
@@ -128,7 +128,15 @@ flowchart LR
 | Data integration | `scripts/build_data.py` turns the Excel workbook into `data/data.json`; a confirmed order is posted to `POST /orders` on the Worker, our stand-in for the distributor's order system: a Cloudflare D1 (SQLite) database. It checks the order against its own copy of prices, shops and stock (`worker/seed.sql`), and the idempotency key is unique, so a retried post gets the first receipt back and never makes a second order | Retried twice; if still down, the order stays in the record and the page says so |
 | Hosting | GitHub Pages (page), Cloudflare Workers (keys) and D1 (orders), all free tiers. GitHub Actions runs every test before each deploy | A failing test stops the deploy |
 
-The API keys are stored only as Worker secrets. They are never in this repository or in the browser. Only this site can call the Worker, and voice use has a daily cap.
+The API keys are stored only as Worker secrets. They are never in this repository or in the browser.
+
+**What the Worker's protection does, and what it does not.** The Worker answers only requests that carry this site's address (the `Origin` header). A browser on another website cannot fake that header, so other websites cannot spend our credit. A script can fake it, so this is not a login: anyone who copies a request can call the Worker. What limits the harm is in the Worker itself:
+- every order is checked against the order system's own prices, shops and stock, and at most 2,000 new orders are taken a day;
+- Sarvam voice is capped at 150,000 characters a day;
+- AI understanding and speech-to-text have no cap of their own: the providers' credit is the limit, and when it runs out the page carries on with the word lists and the browser's voice;
+- `GET /orders` shows anyone the latest demo orders: shop IDs and values from the synthetic data, no personal data.
+
+There is no login because a public demo page cannot keep a secret. In production the calls run on our own servers, not in a browser: they sign every request to the order system (a key per server, or mutual TLS), the gateway is not public, and limits are set per caller.
 
 **Design trade-offs**
 
@@ -230,12 +238,15 @@ node tests/parallel_test.js
   - a placed order never changes.
 - `parallel_test.js` simulates all 97 callable shops' call sessions at the same time and takes one turn of each in turn. Each call must book exactly what it booked when run alone, every order must get its own key, and stock and prices must be unchanged (a call only reads them). It tests the engine, not phone lines: real parallel phone calls come from the telephony layer in production.
 
-All three run on every push; the site is published only if they pass. The Tests tab runs the same scenarios in the browser too.
+These three and the order-system test below run on every push; the site is published only if all of them pass. The Tests tab runs the same scenarios in the browser too.
 
-The order system has its own test, run against a local copy of the Worker and its database (it places test orders, so never against the live one; setup in `worker/README.md`):
+The order system has its own test. It places test orders, so it runs against a local copy of the Worker and its database, never the live one; CI starts that copy on every push from `tests/wrangler.order_test.toml`. To run it yourself (Node 22 or newer):
 
 ```bash
-node tests/order_system_test.js http://localhost:8787 http://localhost:8000
+npx wrangler d1 execute gt-orders-test --local --config tests/wrangler.order_test.toml --file worker/schema.sql -y
+npx wrangler d1 execute gt-orders-test --local --config tests/wrangler.order_test.toml --file worker/seed.sql -y
+npx wrangler dev --local --config tests/wrangler.order_test.toml --var ALLOWED_ORIGINS:http://localhost:8000
+node tests/order_system_test.js http://localhost:8787 http://localhost:8000   # in a second terminal
 ```
 
 It sends a wrong price, the wrong distributor, a bad and an unknown product code, an unknown shop and too many pieces (all refused); a good order and its retry (one receipt); two orders for the last 5 pieces at the same moment (exactly one accepted); ten orders of 1 for 3 in stock (exactly 3); and one order sent 20 times at once (one receipt, stock taken once). 14 checks.
@@ -284,6 +295,7 @@ It also produces data a telecaller rarely records: complaints, competitor offers
 | The order system (database) is down | The page tries twice more (after 1.5 s and 4 s), then keeps the order in the record and says so | Built and tested |
 | The same order is sent twice | The unique key returns the first receipt; no second order | Tested, 20 sends at once |
 | A changed or tampered order is posted | The Worker refuses it: wrong price, wrong distributor, above stock, unknown shop or product | Tested |
+| Someone scripts the Worker with a faked site address | Orders are still checked against prices and stock; daily caps on orders and voice. Not a login | Built. Production: signed server-to-server calls |
 | Stock changes before the retailer says yes | Stock is checked again at confirm; if anything changed, the order is read back again | Built |
 | The wrong person picks up | Nothing about the shop is said; the call ends | Tested |
 | Two calls at the same time want a distributor's last pieces | The order system takes the stock in the same transaction as the order: one gets the pieces, the other is refused and the page tells the sales officer | Tested on a local copy. Still open: a call does not hold stock while it runs, so a retailer can hear yes and the order system refuse it later; production holds stock per call |
