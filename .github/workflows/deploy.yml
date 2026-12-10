@@ -28,6 +28,8 @@ jobs:
         run: node tests/run_tests.js
       - name: Stress test (random calls, safety rules every turn)
         run: node tests/stress_test.js 2000
+      - name: Parallel calls (97 calls at once must not affect each other)
+        run: node tests/parallel_test.js
 
   deploy:
     needs: test

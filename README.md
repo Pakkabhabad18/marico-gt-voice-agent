@@ -2,7 +2,7 @@
 
 Marico Mitra calls a General Trade retailer and talks in the shop's own language. It reminds the shopkeeper what they bought last time and suggests what is due. It checks distributor stock, takes the order, reads it back, and places it only after a clear "yes". It speaks 10 Indian languages and English.
 
-Built by Prakash Bhabad for the Marico **AI-Powered General Trade Telecalling** build challenge.
+Built by Prakash Bhabad (IIIT Hyderabad, 2025204016) for the Marico **AI-Powered General Trade Telecalling** build challenge.
 
 **Live demo:** https://pakkabhabad18.github.io/marico-gt-voice-agent/
 Open it in **Chrome or Edge** on a laptop and allow the microphone. Nothing to install.
@@ -74,7 +74,7 @@ All six work in Rules mode (no AI) and are covered by the tests. Example lines f
    - **Tests**: runs the workbook scenarios in the browser.
 
 Example call (the brief's sample, on shop **R042 Balaji Provisions**, Hindi):
-`haan boliye` → `parachute ka stock thoda kam hai` → `500 ml ke 15 aur 200 ml ke 10 de dijiye` → `haan saffola gold bhi bhej do 10 litre` → `haan` → `bas` → `haan`.
+`haan boliye` → `parachute ka stock thoda kam hai` → `500 ml ke 15 aur 200 ml ke 10 de dijiye` → `haan saffola gold bhi bhej do 10 litre` → `haan` → `bas` → `haan` → `haan`.
 Saffola Gold is out of stock at this shop's distributor, so the agent offers 10 × Saffola Active 1 litre instead. Before closing, it reminds the shop of another product it usually takes, then reads back and places the order.
 
 **Modes** (top right):
@@ -129,6 +129,18 @@ flowchart LR
 | Hosting | GitHub Pages (page), Cloudflare Workers (keys) and D1 (orders), all free tiers. GitHub Actions runs every test before each deploy | A failing test stops the deploy |
 
 The API keys are stored only as Worker secrets. They are never in this repository or in the browser. Only this site can call the Worker, and voice use has a daily cap.
+
+**Design trade-offs**
+
+| We chose | Because | What we gave up |
+|---|---|---|
+| The AI understands, the code decides | A wrong AI guess can never become a wrong price, quantity or order | Letting the AI place orders: freer talk, but totals nobody can prove |
+| Word lists first, the AI only when unsure | Most replies are short ("haan", "15 de do"): instant, free, and works with no keys | The AI on every turn: slower, a cost per turn, and down whenever the vendor is |
+| A planner of plain arithmetic | No call-outcome data exists yet, and a sales officer must see why this shop and this quantity | A learned model today. It needs labelled calls, which the pilot will produce |
+| Ask instead of guess | The data has no pieces-per-box and some names fit two packs; a wrong guess is a wrong order | A few seconds more on some calls |
+| A static page plus a free Cloudflare Worker | ₹0, the keys never reach the page, nothing to keep running | A paid server: no gain at prototype scale |
+| Orders in Cloudflare D1 (SQLite) | Free, no server, next to the Worker, the same SQL as production | PostgreSQL now. It is the production choice (section 8) |
+| Calls and follow-ups kept in the browser | No retailer conversations on a server before consent and retention rules are in place (DPDP) | A central call history. Production adds it, with consent |
 
 ## 5. Business logic: how the agent decides
 
@@ -200,6 +212,7 @@ The API keys are stored only as Worker secrets. They are never in this repositor
 ```bash
 node tests/run_tests.js
 node tests/stress_test.js 2000
+node tests/parallel_test.js
 ```
 
 - `run_tests.js` runs **138 checks**:
@@ -214,8 +227,9 @@ node tests/stress_test.js 2000
   - totals match billing prices;
   - an order matches what was read back;
   - a placed order never changes.
+- `parallel_test.js` opens all 97 callable shops' calls at the same time and takes one turn of each in turn. Each call must book exactly what it booked when run alone, every order must get its own key, and stock and prices must be unchanged (a call only reads them).
 
-Both run on every push; the site is published only if they pass. The Tests tab runs the same scenarios in the browser too.
+All three run on every push; the site is published only if they pass. The Tests tab runs the same scenarios in the browser too.
 
 ## 7. Business impact
 
@@ -236,8 +250,9 @@ It also produces data a telecaller rarely records: complaints, competitor offers
 - **Fast and cheap logic.** Understanding and deciding take about **0.4 ms a turn** on one laptop core with the word lists. Planning all 100 shops takes about 2 ms. The cost of a call is the voice and the phone line, not the logic.
 - **One engine, many languages.** A language is one file of lines and words (`lang/*.js`). Adding a language does not touch the engine.
 - **The same code runs in the browser and on a server.** Every engine file also runs in Node (the tests do this), so it can move to call servers unchanged.
+- **Calls do not share state.** Each call is its own object that only reads the shared data. 97 calls run at once give the same orders as 97 calls run one by one (`tests/parallel_test.js`).
 - **Serverless keys and AI.** The Worker scales with traffic, caches repeated voice lines, and steps down to a backup when a service fails or runs out of credit.
-- **Orders stored once.** Confirmed orders go to one database table (`worker/schema.sql`). The Worker checks every order again (known IDs, whole quantities, total = quantity × billing price) and the idempotency key is unique in the table, so a retry or a double send cannot create a second order.
+- **Orders stored once.** Confirmed orders go to one database table (`worker/schema.sql`). The Worker checks every order again (known IDs, whole quantities, total = quantity × billing price) and the idempotency key is unique in the table, so a retry or a double send cannot create a second order. Checked on a local copy: 50 different orders sent at the same moment were all stored; one order sent 20 times at once was stored once, and all 20 replies carried the same receipt.
 
 ### What the phone version adds
 | Today (prototype) | Production |
@@ -248,6 +263,22 @@ It also produces data a telecaller rarely records: complaints, competitor offers
 | Stock checked per call | Stock held for a call while it runs, so two parallel calls cannot sell the same pieces |
 | Orders in one D1 table; calls kept in the browser | The distributor management system's own order API takes the same record; calls, transcripts and follow-ups in a central database for the manager dashboard and quality review |
 | Lines written for the prototype | Each language reviewed by native-speaker sales staff; speech models tuned on recorded calls |
+
+### What if something fails
+
+| If this fails | What happens | Where it stands |
+|---|---|---|
+| The AI (Sarvam) is down or slow | Gemini takes over; if that fails too, the word lists finish the call | Built. Every test runs without the AI |
+| The voice is down | Gemini voice → the browser's voice → the line shown as text | Built |
+| The mic is blocked, the line is noisy, or speech-to-text is down | Sarvam speech-to-text as a backup; typing and quick replies; not understood twice → a callback is booked instead of a loop | Built and tested |
+| Our Worker is down | The page still runs a whole call with the word lists and the browser's voice; the order stays in the record | Built |
+| The order system (database) is down | The page tries twice more (after 1.5 s and 4 s), then keeps the order in the record and says so | Built and tested |
+| The same order is sent twice | The unique key returns the first receipt; no second order | Tested, 20 sends at once |
+| Stock changes before the retailer says yes | Stock is checked again at confirm; if anything changed, the order is read back again | Built |
+| The wrong person picks up | Nothing about the shop is said; the call ends | Tested |
+| Two calls at the same time want a distributor's last pieces | Not handled in the prototype (each call reads the same stock snapshot) | Production: stock held per call while it runs |
+| A phone carrier fails, or the evening peak overloads | Two carriers; a call queue capped per window and per distributor; a dropped call is queued again as a callback | Production design |
+| A speech or AI vendor runs out of capacity | Reserved limits and a second vendor per layer; the word lists cover short replies | Production design |
 
 ### The numbers (assumptions, to be checked in a pilot)
 - **Calls.** 5 lakh calls a day, 75% picked up, 2 minutes per connected call: **7.5 lakh minutes a day**.
@@ -287,7 +318,7 @@ worker/schema.sql                 the orders table (stand-in for the distributor
 data/                             the workbook, the JSON built from it, and DATA_NOTES.md
 scripts/build_data.py             workbook -> data/data.json and data/data.js
 scripts/dev_server.mjs            run the page and the Worker together on your own computer
-tests/                            scenarios, test runner, stress test
+tests/                            scenarios, test runner, stress test, parallel-calls test
 slides/                           the two submission decks (PowerPoint and PDF)
 .github/workflows/deploy.yml      test, then publish to GitHub Pages
 ```
