@@ -140,7 +140,7 @@
       for (const [sku, why, fromLabel] of options) {
         if (ok(sku)) {
           const p = cat.product(sku);
-          // Proof from the data: how many shops of the same type already buy it ("40% of kiranas like yours").
+          // Proof from the data: how many shops of the same type already buy it ("40% of mini-marts like yours").
           const peers = [...cat.retailers.values()].filter((x) => x.Outlet_Type === r.Outlet_Type && x.Retailer_ID !== r.Retailer_ID);
           const peerShare = peers.length ? Math.round(100 * peers.filter((x) => cat.history(x.Retailer_ID).some((h) => h.SKU_ID === sku)).length / peers.length) : 0;
           return { sku, name: cat.label(sku), brand: p.Brand, price: p.Distributor_Billing_Price_INR, mrp: p.MRP_INR,

@@ -260,7 +260,7 @@
     const lang = LANG_NAME[call.lang] || 'English';
     const said = call.transcript.filter((t) => t.who === 'agent').slice(-3).map((t) => t.text).join(' / ');
     const system = [
-      'You are Marico Mitra, a warm, patient woman from Marico calling a kirana shopkeeper she knows, to take their order.',
+      'You are Marico Mitra, a warm, patient woman from Marico calling a General Trade retailer (the shop\'s owner or counter staff) she knows, to take their order.',
       `Below is what the order system decided to say next. Say it in your own words the way a friendly local salesperson`,
       `really talks on the phone: casual everyday spoken ${lang}` +
         (call.lang === 'en' ? ' (Indian English)' : ` in ${lang} script, mixing in common English shop words (order, piece, stock, margin) as people do`) +

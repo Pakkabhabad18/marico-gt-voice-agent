@@ -1,4 +1,4 @@
-# Marico Mitra: an AI sales agent that takes orders from kirana shops by phone
+# Marico Mitra: an AI sales agent that takes orders from General Trade retailers by phone
 
 Marico Mitra calls a General Trade retailer and talks in the shop's own language. It reminds the shopkeeper what they bought last time and suggests what is due. It checks distributor stock, takes the order, reads it back, and places it only after a clear "yes". It speaks 10 Indian languages and English.
 
@@ -6,6 +6,8 @@ Built by Prakash Bhabad for the Marico **AI-Powered General Trade Telecalling** 
 
 **Live demo:** https://pakkabhabad18.github.io/marico-gt-voice-agent/
 Open it in **Chrome or Edge** on a laptop and allow the microphone. Nothing to install.
+
+**Slides:** [Solution Presentation](slides/Marico_Mitra_Solution_Presentation.pdf) (5 slides) and [Scalability Approach](slides/Marico_Mitra_Scalability_Approach.pdf) (3 slides). Editable PowerPoint versions are in [`slides/`](slides/).
 
 ---
 
@@ -153,7 +155,7 @@ The API keys are stored only as Worker secrets. They are never in this repositor
 - Only once per call, after the main order.
 - Only a product the shop does not buy yet, that its own history supports, and that the distributor has.
 - The quantity is a small trial (3 pieces, or 12 oats sachets).
-- It gives proof from the data, like "42% of Kirana shops like yours keep it".
+- It gives proof from the data: the share of other shops of the same outlet type (Kirana, Mini-mart, Provision Store or General Store) that already stock it.
 - A product the shopkeeper declines is never offered again in that call.
 - The workbook's Cross_Sell_Opportunity label is used only when the history agrees. Many labels do not fit (see `data/DATA_NOTES.md`).
 
@@ -262,7 +264,7 @@ It also produces data a telecaller rarely records: complaints, competitor offers
    - gate: cost per order and the escalation rate.
 3. **National**:
    - all 10 languages, up to 5 lakh shops a day;
-   - two telephony and speech vendors for failover, live monitoring and audits, a staffed escalation desk (at 2%, about 10,000 handovers a day).
+   - two telephony and speech vendors for failover, live monitoring and audits, a staffed escalation desk (at 2% of connected calls, about 7,500 handovers a day).
 
 ## 9. Files
 
@@ -283,6 +285,7 @@ data/                             the workbook, the JSON built from it, and DATA
 scripts/build_data.py             workbook -> data/data.json and data/data.js
 scripts/dev_server.mjs            run the page and the Worker together on your own computer
 tests/                            scenarios, test runner, stress test
+slides/                           the two submission decks (PowerPoint and PDF)
 .github/workflows/deploy.yml      test, then publish to GitHub Pages
 ```
 
