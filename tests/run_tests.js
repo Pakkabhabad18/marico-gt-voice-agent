@@ -244,6 +244,8 @@ section('7. Sales behaviour (talks like a salesperson, from the shop\'s own hist
   r = call('R042', ['Haan bataiye. Parachute ka stock thoda kam hai.', '500 ml ke 15 aur 200 ml ke 10 de dijiye', 'Haan, 10 litre bhej dena', 'Haan, confirm kar dijiye', 'CLOSE']);
   check('"Haan, confirm kar dijiye" with an order taken -> closes and places it (not "which products?" again)',
     !/Which products/.test(r.turns[4].en) && r.sum.outcome === 'order_placed' && lines(r.sum) === '10xP002 15xP001', r.said);
+  r = call('R042', ['haan bolo', 'parachute 500 ml 15 aur parachute 200 ml 10', 'bas itna hi', 'nahi rehne do', 'nahi', 'Nahi, sab theek hai']);
+  check('"Nahi, sab theek hai" to "what should I change?" -> reads the order back (no loop)', r.c.pending && r.c.pending.type === 'confirm', r.last.en);
   r = call('R042', ['haan', 'nahi', 'confirm kar do']);
   check('"confirm kar do" with nothing ordered -> asks what to send (call not ended)', !r.c.ended && r.c.pending.type === 'order', r.last.en);
   const CONFIRM = { hi: 'ऑर्डर कन्फर्म कर दीजिए', mr: 'ऑर्डर कन्फर्म करा', ta: 'ஆர்டர் கன்பார்ம் பண்ணுங்க', te: 'ఆర్డర్ కన్ఫర్మ్ చేయండి', kn: 'ಆರ್ಡರ್ ಕನ್ಫರ್ಮ್ ಮಾಡಿ',

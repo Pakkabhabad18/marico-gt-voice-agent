@@ -14,6 +14,16 @@ with it you also get LLM mode, Sarvam voices for every language, and Sarvam spee
    `{"ok":true,"llm":true,"tts":true,"stt":true}` (true/false only; keys are never shown).
 6. Put that address in `config.js` → `worker: 'https://gt-voice-agent.<your-subdomain>.workers.dev'`.
 
+**Orders table (optional, the stand-in for the distributor's order system).** Without it the call
+still works and the order stays in the Record tab. With wrangler (`npm i -g wrangler`, `wrangler login`):
+```bash
+wrangler d1 create gt-orders
+wrangler d1 execute gt-orders --remote --file worker/schema.sql
+```
+then bind it to the Worker as `ORDERS` (**Settings → Bindings → D1 database**, or a `[[d1_databases]]`
+block in `wrangler.toml`). `/health` then shows `"orders":true`. `ORDERS_DAILY_CAP` (default `2000`)
+limits new orders a day, so the public demo cannot be used to fill the table.
+
 Optional text variables: `GEMINI_MODEL` (default `gemini-flash-lite-latest`), `GEMINI_TTS_MODEL`
 (default `gemini-3.1-flash-tts-preview`), `GEMINI_VOICE` (default `Kore`), `TTS_SPEAKER` (default `priya`),
 `TTS_DAILY_CHARS` (default `150000`: Sarvam voice characters a day). Optional KV binding `USAGE`
@@ -29,5 +39,5 @@ make the credit last. The AI does the same: Sarvam → Gemini → the rules, whi
 `node scripts/dev_server.mjs` serves the page on http://localhost:8765 together with this Worker,
 reading the keys from a local `.env` file outside the repository (see the top of that script).
 
-Cost control: only sites in `ALLOWED_ORIGINS` can use it, inputs are size-capped, and Sarvam
+Cost control: only sites in `ALLOWED_ORIGINS` can use it (the order routes too), inputs are size-capped, and Sarvam
 stops at the credit you top up (no surprise bills). Rotate the keys after the challenge.

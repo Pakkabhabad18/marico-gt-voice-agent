@@ -874,7 +874,8 @@
           return false;
         case 'correct':
           if (p.bareQty !== null && (this.focus || T.state.cart.length === 1)) { this._setQty(this.focus || T.state.cart[0].sku, p.bareQty, I, false); this._readBack(); return true; }
-          if (no || I.has('done') || yes) { this._readBack(); return true; }
+          // "Nahi, sab theek hai" has both a no and a yes word: either way nothing is to change, read it back.
+          if ((I.has('no') || I.has('yes') || I.has('done')) && !p.items.length) { this._readBack(); return true; }
           return false;
         case 'anythingElse': case 'order':
           // "yes" = "yes, I want more"; but "theek hai, itna hi" is "that's all" (handled below)

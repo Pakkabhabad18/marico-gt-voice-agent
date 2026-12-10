@@ -37,13 +37,13 @@ The task: build an agent that calls a retailer, understands what the shop needs,
 | Order capture | Understands products, sizes and colloquial quantities ("500 ml ke 15 aur 200 ml ke 10", "do darjan", "bada wala", "10 litre" = ten 1-litre packs) | Order tab |
 | Order validation | Every line goes through code checks: real SKU, whole pieces, never above stock | Tool log tab |
 | Read-back and confirmation | Reads back the full order and total. Places it only after a clear yes. Any change means a new read-back | Call screen |
-| Structured record | JSON order: retailer, distributor, SKU lines, quantity, price, value, status. Also callbacks, complaints, discount asks and market notes | Record tab (copy or download) |
+| Structured record | JSON order: retailer, distributor, SKU lines, quantity, price, value, status. Also callbacks, complaints, discount asks and market notes. A confirmed order is posted to a stand-in for the distributor's order system (a database table behind the Worker), which returns a receipt number | Record tab (copy or download), Manager tab |
 | Exceptions and escalation | Handles busy (books a callback), complaints (logged, call continues), "talk to a person" (hands over at once), do-not-call (flag set at once), discount asks (never granted, passed to the sales officer), and "not understood" (asks twice, then books a callback instead of looping) | Review tab |
 
 Beyond the list:
 
 - a **call list** ranked by who to call first;
-- a **Manager** tab: today's calls by calling window, distributor stock that will run short, and what retailers said;
+- a **Manager** tab: orders received by the distributor's system, today's calls by calling window, distributor stock that will run short, and what retailers said;
 - **memory across calls**: the next call to a shop opens with its last complaint or the callback it asked for (kept in the browser for the demo).
 
 ### The six surprise scenarios from the brief
@@ -68,7 +68,7 @@ All six work in Rules mode (no AI) and are covered by the tests. Example lines f
    - **Order**: the order as it builds.
    - **Pre-call**: why this shop, what and how much to offer.
    - **Tool log**: every check the code ran.
-   - **Record**: the final JSON.
+   - **Record**: the final JSON, with the distributor system's receipt.
    - **Review**: this call.
    - **Manager**: the day's picture.
    - **Tests**: runs the workbook scenarios in the browser.
@@ -101,10 +101,12 @@ flowchart LR
     LLM["AI: Sarvam-105b<br/>Gemini as backup"]
     TTS["Voice: Sarvam Bulbul v3<br/>Gemini voice as backup"]
     STT["Speech to text:<br/>Sarvam Saaras v3"]
+    ORD["Orders table (D1)<br/>stand-in for the<br/>distributor's system"]
   end
   U -.->|unclear sentence| LLM
   UI -.->|line to speak| TTS
   UI -.->|mic audio| STT
+  R -->|confirmed order| ORD
 ```
 
 **The one rule: the AI understands, the code decides.**
@@ -123,8 +125,8 @@ flowchart LR
 | Language model | Sarvam-105b for understanding and natural phrasing (about 0.4 s a turn) | Gemini → the word lists, which can run a whole call alone |
 | Conversation logic | `engine/dialogue.js`: a fixed order of priorities each turn (do-not-call, wrong person, busy, human > complaints and side questions > products and quantities > the open question) | — |
 | Recommendation engine | `engine/planner.js`: plain arithmetic on the workbook, every suggestion explained on screen | — |
-| Data integration | `scripts/build_data.py` turns the Excel workbook into `data/data.json`; the order record is shaped for a distributor order API (idempotency key, status `confirmed_pending_distributor`) | — |
-| Hosting | GitHub Pages (page) and Cloudflare Workers (keys), both free tiers. GitHub Actions runs every test before each deploy | A failing test stops the deploy |
+| Data integration | `scripts/build_data.py` turns the Excel workbook into `data/data.json`; a confirmed order is posted to `POST /orders` on the Worker, our stand-in for the distributor's order system: one Cloudflare D1 (SQLite) table where the idempotency key is unique, so a retried post gets the first receipt back and never makes a second order | Retried twice; if still down, the order stays in the record and the page says so |
+| Hosting | GitHub Pages (page), Cloudflare Workers (keys) and D1 (orders), all free tiers. GitHub Actions runs every test before each deploy | A failing test stops the deploy |
 
 The API keys are stored only as Worker secrets. They are never in this repository or in the browser. Only this site can call the Worker, and voice use has a daily cap.
 
@@ -200,7 +202,7 @@ node tests/run_tests.js
 node tests/stress_test.js 2000
 ```
 
-- `run_tests.js` runs **137 checks**:
+- `run_tests.js` runs **138 checks**:
   - the planner's numbers against the data;
   - understanding in all 10 Indian languages;
   - all 19 workbook scenarios (CS01–CS19), with the checks taken from each scenario's pass criteria;
@@ -235,7 +237,7 @@ It also produces data a telecaller rarely records: complaints, competitor offers
 - **One engine, many languages.** A language is one file of lines and words (`lang/*.js`). Adding a language does not touch the engine.
 - **The same code runs in the browser and on a server.** Every engine file also runs in Node (the tests do this), so it can move to call servers unchanged.
 - **Serverless keys and AI.** The Worker scales with traffic, caches repeated voice lines, and steps down to a backup when a service fails or runs out of credit.
-- **Records ready for integration.** An idempotency key stops duplicate orders when the order system retries.
+- **Orders stored once.** Confirmed orders go to one database table (`worker/schema.sql`). The Worker checks every order again (known IDs, whole quantities, total = quantity × billing price) and the idempotency key is unique in the table, so a retry or a double send cannot create a second order.
 
 ### What the phone version adds
 | Today (prototype) | Production |
@@ -244,7 +246,7 @@ It also produces data a telecaller rarely records: complaints, competitor offers
 | Call list computed in the page | A daily scheduler per region: priority, calling windows, retries, callbacks, a cap on parallel calls per distributor |
 | Workbook snapshot | Live feeds from the distributor management system: stock, prices, schemes. Orders posted to its API |
 | Stock checked per call | Stock held for a call while it runs, so two parallel calls cannot sell the same pieces |
-| Calls stored in the browser | A database of calls and orders, a manager dashboard, transcripts kept for quality review |
+| Orders in one D1 table; calls kept in the browser | The distributor management system's own order API takes the same record; calls, transcripts and follow-ups in a central database for the manager dashboard and quality review |
 | Lines written for the prototype | Each language reviewed by native-speaker sales staff; speech models tuned on recorded calls |
 
 ### The numbers (assumptions, to be checked in a pilot)
@@ -280,7 +282,8 @@ engine/tools.js                   the guarded actions (set line, read back, conf
 lang/*.js                         the agent's lines and the words it understands, one file per language
 voice/voice.js                    speaking and listening, with the fallback ladder
 voice/speech_text.js              prepares a line for the voice (brand names in the script, no symbols)
-worker/worker.js                  Cloudflare Worker: holds the keys, calls Sarvam and Gemini
+worker/worker.js                  Cloudflare Worker: holds the keys, calls Sarvam and Gemini, stores orders
+worker/schema.sql                 the orders table (stand-in for the distributor's order system)
 data/                             the workbook, the JSON built from it, and DATA_NOTES.md
 scripts/build_data.py             workbook -> data/data.json and data/data.js
 scripts/dev_server.mjs            run the page and the Worker together on your own computer

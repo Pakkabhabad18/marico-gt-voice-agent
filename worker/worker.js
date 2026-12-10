@@ -13,6 +13,10 @@
  *   POST /tts-stream {text, lang} -> Gemini voice as a stream of audio pieces (server-sent events);
  *                 the page uses it when Sarvam cannot speak (credit used up, failing, over the cap)
  *   POST /stt?lang=hi-IN  (raw audio in the body) -> {text, lang}  Sarvam Saaras speech-to-text
+ *   POST /orders  {order}         -> {dms_ref, received_at, duplicate}   stores a confirmed order once
+ *   GET  /orders?limit=10         -> {orders, today}   latest orders, newest first (Manager tab)
+ *                 /orders is our stand-in for the distributor's order system: a Cloudflare D1
+ *                 (SQLite) table, see worker/schema.sql. A retried post returns the first receipt.
  *
  * Never stuck on one paid service:
  *   - Sarvam answering "no credit / too many requests" (402, 403, 429) is skipped for 10 minutes, and
@@ -26,6 +30,7 @@
  *   SARVAM_API_KEY   (secret)   needed for /llm, /tts, /stt
  *   GEMINI_API_KEY   (secret)   optional backup for /llm
  *   ALLOWED_ORIGINS  (text)     who may call us, e.g. "https://<user>.github.io,http://localhost:8765"
+ *   ORDERS           (D1 binding) the orders table; ORDERS_DAILY_CAP (text, default 2000) orders a day
  *   GEMINI_MODEL, GEMINI_TTS_MODEL, GEMINI_VOICE, TTS_SPEAKER, TTS_DAILY_CHARS
  *                    (text, optional) to change the models / voices / cap without editing code
  *
@@ -52,7 +57,7 @@ export default {
     const path = new URL(req.url).pathname;
     if (path === '/health') {
       const sarvamTts = !!env.SARVAM_API_KEY && !blocked('tts') && (await charsLeft(env)) > 0;
-      return json({ ok: true, llm: !!(env.SARVAM_API_KEY || env.GEMINI_API_KEY), tts: sarvamTts, tts2: !!env.GEMINI_API_KEY, stt: !!env.SARVAM_API_KEY });
+      return json({ ok: true, llm: !!(env.SARVAM_API_KEY || env.GEMINI_API_KEY), tts: sarvamTts, tts2: !!env.GEMINI_API_KEY, stt: !!env.SARVAM_API_KEY, orders: !!env.ORDERS });
     }
     if (!okOrigin) return json({ error: 'origin not allowed' }, 403);   // stops other websites spending our credit
 
@@ -61,6 +66,8 @@ export default {
       if (path === '/tts' && req.method === 'POST') return json(await tts(await req.json(), env));
       if (path === '/tts-stream' && req.method === 'POST') return await ttsStream(await req.json(), env, cors);
       if (path === '/stt' && req.method === 'POST') return json(await stt(req, env));
+      if (path === '/orders' && req.method === 'POST') return json(await saveOrder(req, env));
+      if (path === '/orders' && req.method === 'GET') return json(await listOrders(new URL(req.url), env));
       return json({ error: 'not found' }, 404);
     } catch (e) {
       // Short, safe message only (no keys, no provider details).
@@ -208,4 +215,61 @@ async function stt(req, env) {
   if (!r.ok) throw fail('speech failed', 502);
   const j = await r.json();
   return { text: j.transcript || '', lang: j.language_code || null };
+}
+
+// ---------- /orders : a stand-in for the distributor's order system (Cloudflare D1, SQLite) ----------
+// The page posts the order record once the retailer has said yes to the read-back. We check its
+// shape and its arithmetic (the total must equal qty x billing price), then store it. The
+// idempotency key is UNIQUE in the table, so a post that is retried (network error, double send)
+// gets the first receipt back instead of creating a second order.
+const ORDER_ID = /^ORD-R\d{3}-[A-Z0-9]{4,12}$/;
+const ORDER_KEY = /^[A-Za-z0-9_-]{4,64}:v\d{1,4}$/;
+
+function checkOrder(o) {
+  const lines = Array.isArray(o.lines) ? o.lines : [];
+  const lineOk = (l) => /^P\d{3}$/.test(l.sku) && Number.isInteger(l.qty) && l.qty > 0 && l.qty <= 10000 && Number.isFinite(l.price) && l.price > 0;
+  return ORDER_ID.test(o.order_id) && ORDER_KEY.test(o.idempotency_key) && /^R\d{3}$/.test(o.retailer_id) && /^D\d{3}$/.test(o.distributor_id)
+    && lines.length >= 1 && lines.length <= 25 && lines.every(lineOk)
+    && o.total_inr === lines.reduce((sum, l) => sum + l.qty * l.price, 0);
+}
+
+async function saveOrder(req, env) {
+  if (!env.ORDERS) throw fail('order store not set up', 503);
+  const text = await req.text();
+  if (text.length > 20000) throw fail('bad order', 400);
+  let o; try { o = JSON.parse(text); } catch (e) { throw fail('bad order', 400); }
+  if (!o || !checkOrder(o)) throw fail('bad order', 400);
+
+  // Already received? Same receipt again, nothing new is written.
+  const seen = await env.ORDERS.prepare('SELECT dms_ref, received_at FROM orders WHERE idempotency_key = ?').bind(o.idempotency_key).first();
+  if (seen) return { ok: true, duplicate: true, dms_ref: seen.dms_ref, received_at: seen.received_at };
+
+  // A cap on new orders a day, so the public demo cannot be used to fill the database.
+  const day = await env.ORDERS.prepare('SELECT COUNT(*) AS n FROM orders WHERE received_at >= ?').bind(today()).first();
+  if (day && day.n >= (Number(env.ORDERS_DAILY_CAP) || 2000)) throw fail('daily order limit reached', 429);
+
+  const dmsRef = 'DMS-' + o.distributor_id + '-' + crypto.randomUUID().slice(0, 6).toUpperCase();
+  const receivedAt = new Date().toISOString();
+  const lines = JSON.stringify(o.lines.map((l) => ({ sku: l.sku, qty: l.qty, price: l.price })));
+  try {
+    // ON CONFLICT: two posts of the same order arriving together still leave one row.
+    await env.ORDERS.prepare(
+      `INSERT INTO orders (order_id, idempotency_key, dms_ref, retailer_id, distributor_id, total_inr, lines_json, status, created_at, received_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'received_by_distributor', ?, ?) ON CONFLICT(idempotency_key) DO NOTHING`)
+      .bind(o.order_id, o.idempotency_key, dmsRef, o.retailer_id, o.distributor_id, o.total_inr, lines, String(o.created_at || receivedAt).slice(0, 40), receivedAt).run();
+  } catch (e) {
+    throw fail('order id already used', 409);                        // same order id, different key
+  }
+  const row = await env.ORDERS.prepare('SELECT dms_ref, received_at FROM orders WHERE idempotency_key = ?').bind(o.idempotency_key).first();
+  return { ok: true, duplicate: row.dms_ref !== dmsRef, dms_ref: row.dms_ref, received_at: row.received_at };
+}
+
+async function listOrders(url, env) {
+  if (!env.ORDERS) throw fail('order store not set up', 503);
+  const limit = Math.min(20, Math.max(1, Number(url.searchParams.get('limit')) || 10));
+  const rows = await env.ORDERS.prepare(
+    `SELECT dms_ref, order_id, retailer_id, distributor_id, total_inr, json_array_length(lines_json) AS lines, received_at
+     FROM orders ORDER BY received_at DESC LIMIT ?`).bind(limit).all();
+  const day = await env.ORDERS.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(total_inr), 0) AS value FROM orders WHERE received_at >= ?').bind(today()).first();
+  return { orders: rows.results || [], today: { orders: day.n, value_inr: day.value } };
 }

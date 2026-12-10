@@ -10,7 +10,8 @@
  *   right   Order        the live order and the follow-ups the call created
  *           Pre-call     why this shop now: score parts, suggested quantities, the one cross-sell
  *           Tool log     every tool call with its answer
- *           Record       the call record that would go to the order system / CRM (copy, download)
+ *           Record       the call record for the order system / CRM (copy, download); a confirmed
+ *                        order is also posted to the mock distributor order system (Worker /orders)
  *           Review       for whoever checks the call afterwards: rule checks, hand-over to the sales officer
  *           Manager      all shops: today's calls by window, stock to watch at distributors, what
  *                        retailers told us, every call made in this browser
@@ -426,7 +427,7 @@
         case 'remove_line': if (r.ok !== false) text = `Removed ${name(a.sku)}`; break;
         case 'clear_cart': text = 'Order cleared'; break;
         case 'read_back': text = `Order read back: ${r.lines.length} line${r.lines.length === 1 ? '' : 's'}, ${rupees(r.total)}`; break;
-        case 'confirm_order': if (r.ok && !r.duplicate) text = `Order ${r.order_id} sent to distributor ${S.call.tools.dist}`; else if (!r.ok) { text = 'Not placed: ' + human(r.error); warn = true; } break;
+        case 'confirm_order': if (r.ok && !r.duplicate) text = `Order ${r.order_id} placed for distributor ${S.call.tools.dist}`; else if (!r.ok) { text = 'Not placed: ' + human(r.error); warn = true; } break;
         case 'schedule_callback': text = `Callback booked: ${r.when}`; break;
         case 'log_complaint': text = `Complaint ${r.id} logged for the sales officer`; warn = true; break;
         case 'request_human': text = 'Sales officer will call back'; break;
@@ -444,6 +445,7 @@
     const pack = packs[turn.lang] || packs.en;
     S.turns.push(turn);
     actionNotes(turn.tools);
+    if (turn.tools.some((t) => t.tool === 'confirm_order' && t.result && t.result.ok && !t.result.duplicate)) sendOrder(S.call);
     const how = S.lastAI ? ' · understood by ' + S.lastAI : '';
     addMsg('agent', turn.text, turn.en, `Marico Mitra · ${pack.name}${how}`, turn.spokenBy === 'AI' ? 'AI-spoken' : null);
     if (turn.spokenBy && turn.spokenBy !== 'AI') addNote(turn.spokenBy);
@@ -546,12 +548,40 @@
     });
   }
 
+  // ================= the distributor's order system =================
+  // Our stand-in for the distributor's order system is the Worker's /orders route (a D1 / SQLite
+  // table). A confirmed order is posted once; if the network fails we try twice more. The order's
+  // idempotency key makes a retry safe: the system answers with the same receipt, never a 2nd order.
+  const workerUrl = () => ((GT.config && GT.config.worker) || '').replace(/\/$/, '');
+  async function sendOrder(call) {
+    const order = call.summary().order;
+    const done = (dms, note, warn) => {
+      call.dms = dms;
+      if (S.call === call) { $('transcript').append(el('div', 'act' + (warn ? ' warn' : ''), (warn ? '! ' : '✓ ') + note)); renderRecord(); }
+      if (dms.status === 'received') renderManager();               // the new order shows in the Manager tab
+    };
+    if (!order) return;
+    if (!workerUrl()) return done({ status: 'not_connected' }, 'No order system connected: the order record stays in this browser', true);
+    call.dms = { status: 'sending' };
+    for (const wait of [0, 1500, 4000]) {
+      if (wait) await new Promise((ok) => setTimeout(ok, wait));
+      try {
+        const r = await fetch(workerUrl() + '/orders', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(order) });
+        const j = await r.json();
+        if (r.ok) return done({ status: 'received', dms_ref: j.dms_ref, received_at: j.received_at }, `Distributor order system received it: ${j.dms_ref}`);
+        if (j.error === 'order store not set up') break;            // a Worker without the orders table
+        if (r.status < 500 && r.status !== 429) return done({ status: 'refused', reason: j.error }, `Distributor order system refused it (${j.error}); the sales officer will check`, true);
+      } catch (e) { /* network: try again */ }
+    }
+    done({ status: 'not_sent' }, 'Distributor order system not reachable: the order is kept in the record for the sales officer', true);
+  }
+
   // ================= right: Record tab =================
   // The call record (what goes to the order system / CRM), live during the call, final after it.
   function record() {
     const r = S.call.r;
     return Object.assign({ status: S.call.ended ? 'final' : 'in progress', shop: r.Retailer_Name, distributor_id: r.Distributor_ID,
-      call_length: S.length || clock() }, S.call.summary(), {
+      call_length: S.length || clock() }, S.call.summary(), { distributor_system: S.call.dms || null }, {
       transcript: S.call.transcript.map((t) => ({ who: t.who, text: t.text, en: t.who === 'agent' ? t.en : undefined })),
     });
   }
@@ -591,7 +621,7 @@
     head.append(el('b', null, OUTCOME[sum.outcome] || (sum.outcome ? human(sum.outcome) : 'Call ended')), el('span', 'muted', ' · call length ' + length));
     card.append(head);
     const rows = [];
-    if (sum.order) rows.push(`${sum.order.order_id}: ${sum.order.lines.length} line${sum.order.lines.length > 1 ? 's' : ''}, ${rupees(sum.order.total_inr)} at billing price, sent to distributor ${sum.order.distributor_id}`);
+    if (sum.order) rows.push(`${sum.order.order_id}: ${sum.order.lines.length} line${sum.order.lines.length > 1 ? 's' : ''}, ${rupees(sum.order.total_inr)} at billing price, for distributor ${sum.order.distributor_id}`);
     else if ((sum.cart_unconfirmed || []).length) rows.push(`Not placed: ${sum.cart_unconfirmed.length} line(s) were not confirmed, nothing sent`);
     else rows.push('Nothing ordered');
     const ul = el('ul');
@@ -661,6 +691,29 @@
   function renderManager() {
     const box = $('tab-manager');
     box.textContent = '';
+
+    // 0. Orders the distributor's system has received (the shared database: every visitor's orders).
+    box.append(el('h3', null, "Orders received by the distributor's system"));
+    const dmsBox = el('div');
+    box.append(dmsBox);
+    if (!workerUrl()) dmsBox.append(el('p', 'muted small', 'No order system connected.'));
+    else {
+      dmsBox.append(el('p', 'muted small', 'Loading…'));
+      fetch(workerUrl() + '/orders?limit=8').then((r) => r.json()).then((j) => {
+        dmsBox.textContent = '';
+        if (!j.orders) throw new Error();
+        dmsBox.append(el('p', 'muted small', `Stored in the Worker's database (Cloudflare D1), shared by everyone using this demo. Today: ${j.today.orders} order${j.today.orders === 1 ? '' : 's'}, ${rupees(j.today.value_inr)}.`));
+        if (!j.orders.length) return;
+        const ot = table(['Receipt', 'Order', 'Shop', 'Lines', 'Value', 'Received'], [0, 0, 0, 1, 1, 1]);
+        j.orders.forEach((o) => {
+          const tr = el('tr'), shop = catalog.retailer(o.retailer_id);
+          tr.append(el('td', null, o.dms_ref), el('td', null, o.order_id), el('td', null, `${o.retailer_id} ${shop ? shop.Retailer_Name : ''}`), el('td', 'n', String(o.lines)),
+            el('td', 'n', rupees(o.total_inr)), el('td', 'n', new Date(o.received_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })));
+          ot.body.append(tr);
+        });
+        dmsBox.append(ot.t);
+      }).catch(() => { dmsBox.textContent = ''; dmsBox.append(el('p', 'muted small', 'Order system not reachable right now.')); });
+    }
 
     // 1. Today's calls, grouped by the shops' preferred calling window.
     box.append(el('h3', null, "Today's calls by calling window"));
