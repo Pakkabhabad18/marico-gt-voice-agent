@@ -125,7 +125,7 @@ flowchart LR
 | Language model | Sarvam-105b for understanding and natural phrasing (about 0.4 s a turn) | Gemini → the word lists, which can run a whole call alone |
 | Conversation logic | `engine/dialogue.js`: a fixed order of priorities each turn (do-not-call, wrong person, busy, human > complaints and side questions > products and quantities > the open question) | — |
 | Recommendation engine | `engine/planner.js`: plain arithmetic on the workbook, every suggestion explained on screen | — |
-| Data integration | `scripts/build_data.py` turns the Excel workbook into `data/data.json`; a confirmed order is posted to `POST /orders` on the Worker, our stand-in for the distributor's order system: one Cloudflare D1 (SQLite) table where the idempotency key is unique, so a retried post gets the first receipt back and never makes a second order | Retried twice; if still down, the order stays in the record and the page says so |
+| Data integration | `scripts/build_data.py` turns the Excel workbook into `data/data.json`; a confirmed order is posted to `POST /orders` on the Worker, our stand-in for the distributor's order system: a Cloudflare D1 (SQLite) database. It checks the order against its own copy of prices, shops and stock (`worker/seed.sql`), and the idempotency key is unique, so a retried post gets the first receipt back and never makes a second order | Retried twice; if still down, the order stays in the record and the page says so |
 | Hosting | GitHub Pages (page), Cloudflare Workers (keys) and D1 (orders), all free tiers. GitHub Actions runs every test before each deploy | A failing test stops the deploy |
 
 The API keys are stored only as Worker secrets. They are never in this repository or in the browser. Only this site can call the Worker, and voice use has a daily cap.
@@ -227,7 +227,7 @@ node tests/parallel_test.js
   - totals match billing prices;
   - an order matches what was read back;
   - a placed order never changes.
-- `parallel_test.js` opens all 97 callable shops' calls at the same time and takes one turn of each in turn. Each call must book exactly what it booked when run alone, every order must get its own key, and stock and prices must be unchanged (a call only reads them).
+- `parallel_test.js` simulates all 97 callable shops' call sessions at the same time and takes one turn of each in turn. Each call must book exactly what it booked when run alone, every order must get its own key, and stock and prices must be unchanged (a call only reads them). It tests the engine, not phone lines: real parallel phone calls come from the telephony layer in production.
 
 All three run on every push; the site is published only if they pass. The Tests tab runs the same scenarios in the browser too.
 
@@ -250,9 +250,9 @@ It also produces data a telecaller rarely records: complaints, competitor offers
 - **Fast and cheap logic.** Understanding and deciding take about **0.4 ms a turn** on one laptop core with the word lists. Planning all 100 shops takes about 2 ms. The cost of a call is the voice and the phone line, not the logic.
 - **One engine, many languages.** A language is one file of lines and words (`lang/*.js`). Adding a language does not touch the engine.
 - **The same code runs in the browser and on a server.** Every engine file also runs in Node (the tests do this), so it can move to call servers unchanged.
-- **Calls do not share state.** Each call is its own object that only reads the shared data. 97 calls run at once give the same orders as 97 calls run one by one (`tests/parallel_test.js`).
+- **Calls do not share state.** Each call is its own object that only reads the shared data. 97 call sessions simulated at once give the same orders as 97 run one by one (`tests/parallel_test.js`).
 - **Serverless keys and AI.** The Worker scales with traffic, caches repeated voice lines, and steps down to a backup when a service fails or runs out of credit.
-- **Orders stored once.** Confirmed orders go to one database table (`worker/schema.sql`). The Worker checks every order again (known IDs, whole quantities, total = quantity × billing price) and the idempotency key is unique in the table, so a retry or a double send cannot create a second order. Checked on a local copy: 50 different orders sent at the same moment were all stored; one order sent 20 times at once was stored once, and all 20 replies carried the same receipt.
+- **Orders stored once.** Confirmed orders go to one database table (`worker/schema.sql`). The Worker never trusts the page: it checks the shape and the arithmetic, then checks the order against its own copy of the masters (`worker/seed.sql`, built by `scripts/build_order_seed.js`): the shop's distributor, each line's billing price and the distributor's stock. A wrong order is refused with the reason. The idempotency key is unique in the table, so a retry or a double send cannot create a second order. Checked on a local copy: 50 different orders sent at the same moment were all stored; one order sent 20 times at once was stored once, and all 20 replies carried the same receipt.
 
 ### What the phone version adds
 | Today (prototype) | Production |
@@ -274,6 +274,7 @@ It also produces data a telecaller rarely records: complaints, competitor offers
 | Our Worker is down | The page still runs a whole call with the word lists and the browser's voice; the order stays in the record | Built |
 | The order system (database) is down | The page tries twice more (after 1.5 s and 4 s), then keeps the order in the record and says so | Built and tested |
 | The same order is sent twice | The unique key returns the first receipt; no second order | Tested, 20 sends at once |
+| A changed or tampered order is posted | The Worker refuses it: wrong price, wrong distributor, above stock, unknown shop or product | Tested |
 | Stock changes before the retailer says yes | Stock is checked again at confirm; if anything changed, the order is read back again | Built |
 | The wrong person picks up | Nothing about the shop is said; the call ends | Tested |
 | Two calls at the same time want a distributor's last pieces | Not handled in the prototype (each call reads the same stock snapshot) | Production: stock held per call while it runs |
@@ -282,8 +283,8 @@ It also produces data a telecaller rarely records: complaints, competitor offers
 
 ### The numbers (assumptions, to be checked in a pilot)
 - **Calls.** 5 lakh calls a day, 75% picked up, 2 minutes per connected call: **7.5 lakh minutes a day**.
-- **Calls at once.** The data's calling windows cover 8 hours, which gives about **1,600 calls at once** on average. 40% of shops prefer 17:00–19:00, so plan for about **2,500 at peak**.
-- **Cost.** At list prices, speech, AI and the phone line come to roughly **₹1.6–2.3 per connected minute**: about ₹12–17 lakh a day, or ₹3–5 per connected call. Speech output is the largest part, which is why replies are short and repeated lines are cached.
+- **Calls at once.** The data's calling windows cover 8 hours, which gives about **1,600 calls at once** on average. 40% of shops prefer 17:00–19:00, so plan for about **2,500 at peak**. Phone lines need about 15% more for ringing and retries: about **2,900 at the peak**, or about 4,300 if calls last 3 minutes.
+- **Cost.** At list prices, speech, AI and the phone line come to roughly **₹1.6–2.3 per connected minute**: about ₹12–17 lakh a day, or ₹3–5 per connected call. Servers, call QA and the 2% hand-over desk add about ₹1: about **₹5 a connected call all-in**, against about ₹16 for a telecaller. Speech output is the largest part, which is why replies are short and repeated lines are cached.
 - **Reach.** The median buying cycle in the data is 16 days. Calling each shop once per cycle, 5 lakh calls a day covers about **80 lakh shops**. Which shops to call on which day (the planner's job) matters more to cost than the choice of speech vendor.
 
 ### Roll-out in stages
@@ -314,9 +315,11 @@ lang/*.js                         the agent's lines and the words it understands
 voice/voice.js                    speaking and listening, with the fallback ladder
 voice/speech_text.js              prepares a line for the voice (brand names in the script, no symbols)
 worker/worker.js                  Cloudflare Worker: holds the keys, calls Sarvam and Gemini, stores orders
-worker/schema.sql                 the orders table (stand-in for the distributor's order system)
+worker/schema.sql                 the order system's tables: orders, plus prices, shops and stock
+worker/seed.sql                   the prices, shops and stock rows (built from the workbook)
 data/                             the workbook, the JSON built from it, and DATA_NOTES.md
 scripts/build_data.py             workbook -> data/data.json and data/data.js
+scripts/build_order_seed.js       data/data.json -> worker/seed.sql
 scripts/dev_server.mjs            run the page and the Worker together on your own computer
 tests/                            scenarios, test runner, stress test, parallel-calls test
 slides/                           the two submission decks (PowerPoint and PDF)

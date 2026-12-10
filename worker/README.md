@@ -19,6 +19,7 @@ still works and the order stays in the Record tab. With wrangler (`npm i -g wran
 ```bash
 wrangler d1 create gt-orders
 wrangler d1 execute gt-orders --remote --file worker/schema.sql
+wrangler d1 execute gt-orders --remote --file worker/seed.sql   # prices, shops, stock to check orders against
 ```
 then bind it to the Worker as `ORDERS` (**Settings → Bindings → D1 database**, or a `[[d1_databases]]`
 block in `wrangler.toml`). `/health` then shows `"orders":true`. `ORDERS_DAILY_CAP` (default `2000`)

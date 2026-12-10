@@ -16,7 +16,9 @@
  *   POST /orders  {order}         -> {dms_ref, received_at, duplicate}   stores a confirmed order once
  *   GET  /orders?limit=10         -> {orders, today}   latest orders, newest first (Manager tab)
  *                 /orders is our stand-in for the distributor's order system: a Cloudflare D1
- *                 (SQLite) table, see worker/schema.sql. A retried post returns the first receipt.
+ *                 (SQLite) database, see worker/schema.sql. Each order is checked against the
+ *                 system's own prices, shops and stock (worker/seed.sql) before it is stored.
+ *                 A retried post returns the first receipt.
  *
  * Never stuck on one paid service:
  *   - Sarvam answering "no credit / too many requests" (402, 403, 429) is skipped for 10 minutes, and
@@ -218,10 +220,11 @@ async function stt(req, env) {
 }
 
 // ---------- /orders : a stand-in for the distributor's order system (Cloudflare D1, SQLite) ----------
-// The page posts the order record once the retailer has said yes to the read-back. We check its
-// shape and its arithmetic (the total must equal qty x billing price), then store it. The
-// idempotency key is UNIQUE in the table, so a post that is retried (network error, double send)
-// gets the first receipt back instead of creating a second order.
+// The page posts the order record once the retailer has said yes to the read-back. We never trust
+// the page: we check the order's shape and arithmetic, then check it again against our own copy of
+// the masters (worker/seed.sql): the shop's distributor, each line's billing price and the
+// distributor's stock. Only then is it stored. The idempotency key is UNIQUE in the table, so a post
+// that is retried (network error, double send) gets the first receipt back, never a second order.
 const ORDER_ID = /^ORD-R\d{3}-[A-Z0-9]{4,12}$/;
 const ORDER_KEY = /^[A-Za-z0-9_-]{4,64}:v\d{1,4}$/;
 
@@ -244,6 +247,8 @@ async function saveOrder(req, env) {
   const seen = await env.ORDERS.prepare('SELECT dms_ref, received_at FROM orders WHERE idempotency_key = ?').bind(o.idempotency_key).first();
   if (seen) return { ok: true, duplicate: true, dms_ref: seen.dms_ref, received_at: seen.received_at };
 
+  await checkAgainstMasters(o, env);
+
   // A cap on new orders a day, so the public demo cannot be used to fill the database.
   const day = await env.ORDERS.prepare('SELECT COUNT(*) AS n FROM orders WHERE received_at >= ?').bind(today()).first();
   if (day && day.n >= (Number(env.ORDERS_DAILY_CAP) || 2000)) throw fail('daily order limit reached', 429);
@@ -262,6 +267,22 @@ async function saveOrder(req, env) {
   }
   const row = await env.ORDERS.prepare('SELECT dms_ref, received_at FROM orders WHERE idempotency_key = ?').bind(o.idempotency_key).first();
   return { ok: true, duplicate: row.dms_ref !== dmsRef, dms_ref: row.dms_ref, received_at: row.received_at };
+}
+
+// The shop must belong to this distributor, every price must be the billing price, and no line may
+// be above the distributor's stock. A wrong order is refused with the reason, nothing is stored.
+async function checkAgainstMasters(o, env) {
+  const shop = await env.ORDERS.prepare('SELECT distributor_id FROM retailers WHERE retailer_id = ?').bind(o.retailer_id).first();
+  if (!shop) throw fail('unknown shop', 400);
+  if (shop.distributor_id !== o.distributor_id) throw fail('not this shop\'s distributor', 400);
+  for (const l of o.lines) {
+    const row = await env.ORDERS.prepare(
+      'SELECT p.billing_price AS price, s.units AS units FROM prices p LEFT JOIN stock s ON s.sku = p.sku AND s.distributor_id = ? WHERE p.sku = ?')
+      .bind(o.distributor_id, l.sku).first();
+    if (!row) throw fail('unknown product ' + l.sku, 400);
+    if (row.price !== l.price) throw fail('price of ' + l.sku + ' is not the billing price', 400);
+    if (!(row.units >= l.qty)) throw fail('more ' + l.sku + ' than the distributor has', 400);
+  }
 }
 
 async function listOrders(url, env) {
