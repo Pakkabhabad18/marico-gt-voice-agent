@@ -17,7 +17,8 @@
  *   GET  /orders?limit=10         -> {orders, today}   latest orders, newest first (Manager tab)
  *                 /orders is our stand-in for the distributor's order system: a Cloudflare D1
  *                 (SQLite) database, see worker/schema.sql. Each order is checked against the
- *                 system's own prices, shops and stock (worker/seed.sql) before it is stored.
+ *                 system's own prices, shops and stock (worker/seed.sql); the order and the stock it
+ *                 takes are written in one transaction, so two calls can never take the same units.
  *                 A retried post returns the first receipt.
  *
  * Never stuck on one paid service:
@@ -256,32 +257,46 @@ async function saveOrder(req, env) {
   const dmsRef = 'DMS-' + o.distributor_id + '-' + crypto.randomUUID().slice(0, 6).toUpperCase();
   const receivedAt = new Date().toISOString();
   const lines = JSON.stringify(o.lines.map((l) => ({ sku: l.sku, qty: l.qty, price: l.price })));
+  // One transaction (a D1 batch): the order row, and the stock each line takes. If two calls race for
+  // the last units, the CHECK on the stock table fails for the second and nothing of it is written.
+  // If the same order arrives twice at once, the second hits the unique key: also nothing written.
+  const hour = feedHour();
+  const take = 'UPDATE stock SET taken = (CASE WHEN feed = ?1 THEN taken ELSE 0 END) + ?2, feed = ?1 WHERE distributor_id = ?3 AND sku = ?4';
   try {
-    // ON CONFLICT: two posts of the same order arriving together still leave one row.
-    await env.ORDERS.prepare(
-      `INSERT INTO orders (order_id, idempotency_key, dms_ref, retailer_id, distributor_id, total_inr, lines_json, status, created_at, received_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'received_by_distributor', ?, ?) ON CONFLICT(idempotency_key) DO NOTHING`)
-      .bind(o.order_id, o.idempotency_key, dmsRef, o.retailer_id, o.distributor_id, o.total_inr, lines, String(o.created_at || receivedAt).slice(0, 40), receivedAt).run();
+    await env.ORDERS.batch([
+      env.ORDERS.prepare(
+        `INSERT INTO orders (order_id, idempotency_key, dms_ref, retailer_id, distributor_id, total_inr, lines_json, status, created_at, received_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'received_by_distributor', ?, ?)`)
+        .bind(o.order_id, o.idempotency_key, dmsRef, o.retailer_id, o.distributor_id, o.total_inr, lines, String(o.created_at || receivedAt).slice(0, 40), receivedAt),
+      ...o.lines.map((l) => env.ORDERS.prepare(take).bind(hour, l.qty, o.distributor_id, l.sku)),
+    ]);
   } catch (e) {
+    const row = await env.ORDERS.prepare('SELECT dms_ref, received_at FROM orders WHERE idempotency_key = ?').bind(o.idempotency_key).first();
+    if (row) return { ok: true, duplicate: true, dms_ref: row.dms_ref, received_at: row.received_at };
+    if (/CHECK/i.test(String(e && e.message))) throw fail('not enough stock left at the distributor', 409);
     throw fail('order id already used', 409);                        // same order id, different key
   }
-  const row = await env.ORDERS.prepare('SELECT dms_ref, received_at FROM orders WHERE idempotency_key = ?').bind(o.idempotency_key).first();
-  return { ok: true, duplicate: row.dms_ref !== dmsRef, dms_ref: row.dms_ref, received_at: row.received_at };
+  return { ok: true, duplicate: false, dms_ref: dmsRef, received_at: receivedAt };
 }
 
+// The demo's stock feed is the workbook, read again every hour: within the hour, orders take from it.
+// (In production the distributor's feed arrives every few minutes and already counts its orders.)
+function feedHour() { return new Date().toISOString().slice(0, 13); }
+
 // The shop must belong to this distributor, every price must be the billing price, and no line may
-// be above the distributor's stock. A wrong order is refused with the reason, nothing is stored.
+// be above the stock left at the distributor. A wrong order is refused with the reason, nothing is stored.
 async function checkAgainstMasters(o, env) {
   const shop = await env.ORDERS.prepare('SELECT distributor_id FROM retailers WHERE retailer_id = ?').bind(o.retailer_id).first();
   if (!shop) throw fail('unknown shop', 400);
   if (shop.distributor_id !== o.distributor_id) throw fail('not this shop\'s distributor', 400);
   for (const l of o.lines) {
     const row = await env.ORDERS.prepare(
-      'SELECT p.billing_price AS price, s.units AS units FROM prices p LEFT JOIN stock s ON s.sku = p.sku AND s.distributor_id = ? WHERE p.sku = ?')
-      .bind(o.distributor_id, l.sku).first();
+      `SELECT p.billing_price AS price, s.units - (CASE WHEN s.feed = ? THEN s.taken ELSE 0 END) AS left
+       FROM prices p LEFT JOIN stock s ON s.sku = p.sku AND s.distributor_id = ? WHERE p.sku = ?`)
+      .bind(feedHour(), o.distributor_id, l.sku).first();
     if (!row) throw fail('unknown product ' + l.sku, 400);
     if (row.price !== l.price) throw fail('price of ' + l.sku + ' is not the billing price', 400);
-    if (!(row.units >= l.qty)) throw fail('more ' + l.sku + ' than the distributor has', 400);
+    if (!(row.left >= l.qty)) throw fail('not enough ' + l.sku + ' left at the distributor', 409);
   }
 }
 

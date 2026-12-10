@@ -20,5 +20,8 @@ CREATE INDEX IF NOT EXISTS orders_by_time ON orders (received_at);
 -- The masters the Worker checks each order against (from the workbook, see scripts/build_order_seed.js).
 CREATE TABLE IF NOT EXISTS prices    (sku TEXT PRIMARY KEY, billing_price INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS retailers (retailer_id TEXT PRIMARY KEY, distributor_id TEXT NOT NULL);
+-- Stock: units from the last stock feed, and how many of them confirmed orders have taken since.
+-- The CHECK makes the database itself refuse an order that would take more than there is.
 CREATE TABLE IF NOT EXISTS stock     (distributor_id TEXT NOT NULL, sku TEXT NOT NULL, units INTEGER NOT NULL,
-                                      PRIMARY KEY (distributor_id, sku));
+                                      taken INTEGER NOT NULL DEFAULT 0, feed TEXT NOT NULL DEFAULT '',
+                                      PRIMARY KEY (distributor_id, sku), CHECK (taken <= units));

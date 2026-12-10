@@ -215,11 +215,12 @@ node tests/stress_test.js 2000
 node tests/parallel_test.js
 ```
 
-- `run_tests.js` runs **138 checks**:
+- `run_tests.js` runs **143 checks**:
   - the planner's numbers against the data;
   - understanding in all 10 Indian languages;
   - all 19 workbook scenarios (CS01–CS19), with the checks taken from each scenario's pass criteria;
   - 9 field calls (FC01–FC09), including the brief's sample call;
+  - more asked than the distributor has: the agent offers what is there and books it only on a yes (yes, no and a new number are each tested);
   - AI-mode guards, sales behaviour, and that every line in every language is ready to be spoken.
 - `stress_test.js` plays 2,000 random calls with mixed, odd and off-topic lines. After **every turn** (about 18,000) it checks that:
   - nothing crashed;
@@ -230,6 +231,14 @@ node tests/parallel_test.js
 - `parallel_test.js` simulates all 97 callable shops' call sessions at the same time and takes one turn of each in turn. Each call must book exactly what it booked when run alone, every order must get its own key, and stock and prices must be unchanged (a call only reads them). It tests the engine, not phone lines: real parallel phone calls come from the telephony layer in production.
 
 All three run on every push; the site is published only if they pass. The Tests tab runs the same scenarios in the browser too.
+
+The order system has its own test, run against a local copy of the Worker and its database (it places test orders, so never against the live one; setup in `worker/README.md`):
+
+```bash
+node tests/order_system_test.js http://localhost:8787 http://localhost:8000
+```
+
+It sends a wrong price, the wrong distributor, a bad and an unknown product code, an unknown shop and too many pieces (all refused); a good order and its retry (one receipt); two orders for the last 5 pieces at the same moment (exactly one accepted); ten orders of 1 for 3 in stock (exactly 3); and one order sent 20 times at once (one receipt, stock taken once). 14 checks.
 
 ## 7. Business impact
 
@@ -252,7 +261,7 @@ It also produces data a telecaller rarely records: complaints, competitor offers
 - **The same code runs in the browser and on a server.** Every engine file also runs in Node (the tests do this), so it can move to call servers unchanged.
 - **Calls do not share state.** Each call is its own object that only reads the shared data. 97 call sessions simulated at once give the same orders as 97 run one by one (`tests/parallel_test.js`).
 - **Serverless keys and AI.** The Worker scales with traffic, caches repeated voice lines, and steps down to a backup when a service fails or runs out of credit.
-- **Orders stored once.** Confirmed orders go to one database table (`worker/schema.sql`). The Worker never trusts the page: it checks the shape and the arithmetic, then checks the order against its own copy of the masters (`worker/seed.sql`, built by `scripts/build_order_seed.js`): the shop's distributor, each line's billing price and the distributor's stock. A wrong order is refused with the reason. The idempotency key is unique in the table, so a retry or a double send cannot create a second order. Checked on a local copy: 50 different orders sent at the same moment were all stored; one order sent 20 times at once was stored once, and all 20 replies carried the same receipt.
+- **Orders stored once.** Confirmed orders go to one database table (`worker/schema.sql`). The Worker never trusts the page: it checks the shape and the arithmetic, then checks the order against its own copy of the masters (`worker/seed.sql`, built by `scripts/build_order_seed.js`): the shop's distributor, each line's billing price and the stock left. A wrong order is refused with the reason. The order and the stock it takes are written in one transaction, and the database itself refuses to take more stock than there is, so two calls can never take the same pieces. In the demo the stock starts again from the workbook every hour, standing in for the distributor's stock feed. The idempotency key is unique in the table, so a retry or a double send cannot create a second order. Checked on a local copy: 50 different orders sent at the same moment were all stored; one order sent 20 times at once was stored once, and all 20 replies carried the same receipt.
 
 ### What the phone version adds
 | Today (prototype) | Production |
@@ -277,14 +286,14 @@ It also produces data a telecaller rarely records: complaints, competitor offers
 | A changed or tampered order is posted | The Worker refuses it: wrong price, wrong distributor, above stock, unknown shop or product | Tested |
 | Stock changes before the retailer says yes | Stock is checked again at confirm; if anything changed, the order is read back again | Built |
 | The wrong person picks up | Nothing about the shop is said; the call ends | Tested |
-| Two calls at the same time want a distributor's last pieces | Not handled in the prototype (each call reads the same stock snapshot) | Production: stock held per call while it runs |
+| Two calls at the same time want a distributor's last pieces | The order system takes the stock in the same transaction as the order: one gets the pieces, the other is refused and the page tells the sales officer | Tested on a local copy. Still open: a call does not hold stock while it runs, so a retailer can hear yes and the order system refuse it later; production holds stock per call |
 | A phone carrier fails, or the evening peak overloads | Two carriers; a call queue capped per window and per distributor; a dropped call is queued again as a callback | Production design |
 | A speech or AI vendor runs out of capacity | Reserved limits and a second vendor per layer; the word lists cover short replies | Production design |
 
 ### The numbers (assumptions, to be checked in a pilot)
 - **Calls.** 5 lakh calls a day, 75% picked up, 2 minutes per connected call: **7.5 lakh minutes a day**.
-- **Calls at once.** The data's calling windows cover 8 hours, which gives about **1,600 calls at once** on average. 40% of shops prefer 17:00–19:00, so plan for about **2,500 at peak**. Phone lines need about 15% more for ringing and retries: about **2,900 at the peak**, or about 4,300 if calls last 3 minutes.
-- **Cost.** At list prices, speech, AI and the phone line come to roughly **₹1.6–2.3 per connected minute**: about ₹12–17 lakh a day, or ₹3–5 per connected call. Servers, call QA and the 2% hand-over desk add about ₹1: about **₹5 a connected call all-in**, against about ₹16 for a telecaller. Speech output is the largest part, which is why replies are short and repeated lines are cached.
+- **Calls at once.** The data's calling windows cover 8 hours, which gives about **1,600 calls at once** on average. 40% of shops prefer 17:00–19:00, so plan for about **2,500 at peak**. Phone lines: at the peak there are about 1,670 dials a minute, and each holds a line for 1.75 minutes on average (75% answered: 10 s ringing + 2 min talk; 25% unanswered: 30 s ringing). That is about **2,900 lines at the peak**, or about **4,200** if talk lasts 3 minutes. Retries are dials, so they are inside the 5 lakh.
+- **Cost per connected call (2 minutes).** Services at list prices per minute: phone line ₹0.43, speech-to-text ₹0.50, voice ₹0.90, AI ₹0.12, so ₹1.95 a minute and **₹3.90 a call**: the variable cost. Running costs, estimated: the 2% hand-over desk (7,500 calls a day at 60 a person is 125 people at ₹25,000 a month, about ₹0.32 a call), call QA (1% of calls reviewed, about ₹0.12) and servers, monitoring and numbers (about ₹0.20), rounded up to **₹1**. Together about **₹4.90 a connected call**, ₹18 lakh a day for 3.75 lakh connected calls. Not included: the team that builds and runs it. A telecaller costs about ₹16 a connected call (₹25,000 a month all-in, 26 days, 60 calls a day), ₹60 lakh a day. Speech output is the largest part, which is why replies are short and repeated lines are cached.
 - **Reach.** The median buying cycle in the data is 16 days. Calling each shop once per cycle, 5 lakh calls a day covers about **80 lakh shops**. Which shops to call on which day (the planner's job) matters more to cost than the choice of speech vendor.
 
 ### Roll-out in stages

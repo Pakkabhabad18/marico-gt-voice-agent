@@ -246,6 +246,19 @@ section('7. Sales behaviour (talks like a salesperson, from the shop\'s own hist
     !/Which products/.test(r.turns[4].en) && r.sum.outcome === 'order_placed' && lines(r.sum) === '10xP002 15xP001', r.said);
   r = call('R042', ['haan bolo', 'parachute 500 ml 15 aur parachute 200 ml 10', 'bas itna hi', 'nahi rehne do', 'nahi', 'Nahi, sab theek hai']);
   check('"Nahi, sab theek hai" to "what should I change?" -> reads the order back (no loop)', r.c.pending && r.c.pending.type === 'confirm', r.last.en);
+  // More than the distributor has (D002 has 3 Saffola Active 1 litre): offer what is there, wait for the answer.
+  const p8 = (sum) => ((sum.order ? sum.order.lines : []).find((l) => l.sku === 'P008') || {}).qty || 0;
+  r = call('R019', ['haan', 'saffola active 1 litre 10']);
+  check('10 asked, 3 in stock -> offers 3 and waits for an answer; nothing booked yet',
+    (r.c.pending || {}).type === 'overStock' && /only 3 pieces/.test(r.last.en) && !r.sum.order, r.last.en);
+  r = call('R019', ['haan', 'saffola active 1 litre 10', 'haan', 'CLOSE']);
+  check('...yes -> 3 booked after the read-back, the other 7 noted to follow up', p8(r.sum) === 3 && r.sum.outcome === 'order_placed' && /7 more/.test(r.said), r.said);
+  r = call('R019', ['haan', 'saffola active 1 litre 10', 'nahi', 'CLOSE']);
+  check('...no -> not added', p8(r.sum) === 0, r.said);
+  r = call('R019', ['haan', 'saffola active 1 litre 10', '2', 'CLOSE']);
+  check('..."2" -> 2 booked', p8(r.sum) === 2 && r.sum.outcome === 'order_placed', r.said);
+  r = call('R019', ['haan', 'saffola active 1 litre 10', '5']);
+  check('...still too many ("5") -> asks again, nothing set', (r.c.pending || {}).type === 'overStock' && p8(r.sum) === 0, r.last.en);
   r = call('R042', ['haan', 'nahi', 'confirm kar do']);
   check('"confirm kar do" with nothing ordered -> asks what to send (call not ended)', !r.c.ended && r.c.pending.type === 'order', r.last.en);
   const CONFIRM = { hi: 'ऑर्डर कन्फर्म कर दीजिए', mr: 'ऑर्डर कन्फर्म करा', ta: 'ஆர்டர் கன்பார்ம் பண்ணுங்க', te: 'ఆర్డర్ కన్ఫర్మ్ చేయండి', kn: 'ಆರ್ಡರ್ ಕನ್ಫರ್ಮ್ ಮಾಡಿ',
